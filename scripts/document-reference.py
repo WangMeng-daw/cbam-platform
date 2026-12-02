@@ -45,7 +45,7 @@ def reference(data):
             see = rounded(embedded / q(p['production']), 5)
             free = rounded(q(p['benchmark']),3) * factor
             net = rounded(max(F(0), (see - free) * q(p['exportQty'])),5)
-            cost = rounded(net * price, 2) if price is not None else None
+            cost = rounded(F(-(-net.numerator//net.denominator)) * price, 2) if price is not None else None
             done[p['id']] = dict(production=q(p['production']), combustion=fuel, anode=anode, cf4=cf4, c2f6=c2f6, pfc=pfc,
                 direct=direct, se=rounded(direct/q(p['production']), 5), precursor=rounded(upstream, 5), embeddedProduction=embedded,
                 see=see, sefa=free, netEmissions=net, certificates=-(-net.numerator//net.denominator),
@@ -53,7 +53,7 @@ def reference(data):
             pending.remove(p)
     return dict(products={k:{field:float(value) if isinstance(value,F) else value for field,value in row.items()} for k,row in done.items()},
         totalCost=float(sum(row['cost'] for row in done.values())) if price is not None else None,
-        totalExportEmissions=float(sum(row['total'] for row in done.values())))
+        totalExportEmissions=float(sum(row['netEmissions'] for row in done.values())))
 
 
 def product(id, kind='forming', production=1000, exports=1000, fuels=None, links=None, **kwargs):

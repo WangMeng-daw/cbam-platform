@@ -33,8 +33,9 @@ function response(bytes:any,ext:string){return new Blob([bytes],{type:ext==='pdf
 
 function exportDocumentReport(r:any,c:any,format:string,eng:boolean):Blob{
  const L=(zh:string,en:string)=>eng?en:zh;
- const basis=L('项目文档口径：实际值计算示例（平台开发用）。仅扣本工序免费分配；成本按未取整排放负担计算。此口径不等同于欧盟正式清缴口径。','Project document method: process-only allocation; costs use unrounded liability. This method differs from official EU settlement methodology.');
- const headers=[L('产品','Product'),'CN',L('产量 t','Production t'),L('输欧量 t','Exports t'),L('直接排放 t','Direct t'),'SE tCO2e/t','SEE tCO2e/t',L('本工序基准','Process benchmark'),'SEFA',L('未取整排放负担 t','Unrounded liability t'),L('整张证书参考数','Whole-certificate estimate'),L('碳价 EUR','Price EUR'),L('成本 EUR','Cost EUR'),L('成本 万欧元','Cost EUR x 10000')];
+ const certificateCost=r.method==='actual-certificates-2026-12-02';
+ const basis=certificateCost?L('成本按向上取整后的证书张数乘碳价计算；输欧排放汇总为扣除免费分配后的排放负担。','Costs equal whole certificates multiplied by the carbon price. Export emissions summarize liability after free allocation.'):L('项目文档口径：实际值计算示例（平台开发用）。仅扣本工序免费分配；成本按未取整排放负担计算。此口径不等同于欧盟正式清缴口径。','Project document method: process-only allocation; costs use unrounded liability. This method differs from official EU settlement methodology.');
+ const headers=[L('产品','Product'),'CN',L('产量 t','Production t'),L('输欧量 t','Exports t'),L('直接排放 t','Direct t'),'SE tCO2e/t','SEE tCO2e/t',L('本工序基准','Process benchmark'),'SEFA',L('未取整排放负担 t','Unrounded liability t'),certificateCost?L('CBAM证书张数','CBAM certificates'):L('整张证书参考数','Whole-certificate estimate'),L('碳价 EUR','Price EUR'),L('成本 EUR','Cost EUR'),L('成本 万欧元','Cost EUR x 10000')];
  const summary=r.products.map((p:any)=>[p.name,p.cn,p.production,p.exportQty,p.direct,p.se,p.see,p.benchmark,p.sefa,p.netEmissions,p.certificates,p.price??'',p.cost??'',p.costWan??'']);
  const notes=[basis,r.version==='3.0.0'?L('排放量及单位产品排放保留5位小数，排放因子保留3位，四舍五入；CBAM证书数量向上取整。','Emissions and specific emissions: 5 decimal places; factors: 3; half-up rounding; certificates rounded up.'):L('燃料排放保留1位小数；CF4、C2F6先保留2位，PFC当量与工序总排放取整；SEE保留3位后用于成本计算。','Fuel: 1 decimal; CF4/C2F6: 2 decimals before CO2e; PFC CO2e and process emissions: integers; SEE: 3 decimals before cost calculation.'),r.input.report?.dataGaps||'',...r.warnings];
  const productInfo=assessmentProductInfo(r.input,c);
@@ -50,7 +51,7 @@ function exportDocumentReport(r:any,c:any,format:string,eng:boolean):Blob{
  {name:L('计算过程','Trace'),rows:[['Item','Formula','Value','Source'],...r.trace.map((t:any)=>[t.name,t.formula,t.value??'',t.source])]},
  {name:L('全量输入','Input'),rows:[['Field','Value'],...flatten(r.input)]},
  {name:L('核算说明','Notes'),rows:[['Notes'],...notes.map(t=>[t])]},
- {name:'Metadata',rows:[['Field','Value'],...meta,['Total cost EUR',r.totalCost??''],['Total export emissions t',r.totalExportEmissions]]}
+ {name:'Metadata',rows:[['Field','Value'],...meta,['Total cost EUR',r.totalCost??''],[certificateCost?'Export emissions after free allocation t':'Total export emissions t',r.totalExportEmissions],...(certificateCost?[['Gross export emissions t',r.grossExportEmissions]]:[])]}
  ]),'xlsx');
  if(format!=='pdf')throw Error('不支持的导出格式');
  const lines:any[]=[{heading:true,text:L('产品实际值核算报告（文档口径）','Actual-value report (document method)')},basis,...meta.map(row=>row.join(': '))];
