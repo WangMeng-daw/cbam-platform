@@ -1,0 +1,280 @@
+import { useId } from 'react';
+import { pathOf, routes, logic, productValue, sum, rounded } from '../lib/filing.mjs';
+import countries from '../lib/country-codes.json';
+import { countryOptions } from '../lib/country-options.mjs';
+const countryList = countryOptions(countries.records).slice(1);
+const examples: any = {
+  cn: '76041090',
+  pct: '0–100',
+  year: '2026',
+  num: '0',
+  lat: '23.1',
+  lon: '113.3',
+  memo: '填写具体情况或依据',
+};
+function Entry({ field: f, row, id, error, change, d, config }: any) {
+  const list = useId(),
+    v = row[f.key] ?? '',
+    kind = f.kind;
+  const value = (x: any) => change(f.key, x);
+  const options =
+    kind === 'cn'
+      ? config.products.map((p: any) => [p.cn, p.name])
+      : kind === 'country'
+        ? countryList.map((p: any) => [p.label.split(' · ').slice(1).join(' · '), p.value + ' ' + p.searchText])
+        : kind === 'route'
+          ? routes[d.industry as keyof typeof routes].map((x) => [x, x])
+          : kind === 'process'
+            ? d.processes.filter((p: any) => p.process).map((p: any) => [p.process, p.route])
+            : f.key === 'name' && f.hint === '如公共电网'
+              ? [['公共电网', '公共电网']]
+              : null;
+  const attrs = {
+    id,
+    'aria-label': f.label,
+    'aria-invalid': !!error,
+    value: v,
+    onChange: (e: any) => value(['locode', 'eori'].includes(kind) ? e.target.value.toUpperCase() : e.target.value),
+  };
+  return (
+    <div className={'fr-field ' + (['checks', 'memo'].includes(kind) ? 'fr-wide' : '')}>
+      <label htmlFor={id}>
+        {f.label}
+        {!f.optional && <b> *</b>}
+        {f.optional && '（选填）'}
+      </label>
+      {kind === 'checks' ? (
+        <div className="fr-row" id={id} tabIndex={-1}>
+          {f.hint.map((x: string) => (
+            <label key={x}>
+              <input
+                type="checkbox"
+                checked={v.includes(x)}
+                onChange={(e) => value(e.target.checked ? [...v, x] : v.filter((y: string) => y !== x))}
+              />
+              {x}
+            </label>
+          ))}
+        </div>
+      ) : Array.isArray(kind) ? (
+        <select {...attrs}>
+          <option value="">请选择</option>
+          {kind.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      ) : kind === 'memo' ? (
+        <textarea {...attrs} rows={3} placeholder={examples[kind]} />
+      ) : (
+        <>
+          <input
+            {...attrs}
+            list={options ? list : undefined}
+            inputMode={['num', 'pct', 'months', 'lat', 'lon', 'year'].includes(kind) ? 'decimal' : 'text'}
+            placeholder={examples[kind] || '请输入' + f.label}
+          />
+          {options && (
+            <datalist id={list}>
+              {options.map(([key, label]: string[], i: number) => (
+                <option key={i} value={key}>
+                  {label}
+                </option>
+              ))}
+            </datalist>
+          )}
+        </>
+      )}
+      {error ? (
+        <small className="fr-error">{error.message}</small>
+      ) : (
+        typeof f.hint === 'string' && f.hint && <small>{f.hint}</small>
+      )}
+    </div>
+  );
+}
+export function FilingFields({ step, d, set, issues, checked, config, profiles }: any) {
+  const patch = (obj: any) => set({ ...d, ...obj });
+  function change(b: any, i: number, key: string, value: any) {
+    const row = b.key ? d[b.key][i] : d,
+      fields = { ...row, [key]: value };
+    if (key === 'cn') {
+      const p = config.products.find((a: any) => a.cn === value);
+      if (p) fields.name = p.name;
+    }
+    if (key === 'country' && value === value.toUpperCase()) {
+      const country = countries.records.find((r) => r.code === value.toUpperCase());
+      if (country) fields.country = country.name;
+    }
+    if (b.key === 'defaults' && ['cn', 'country'].includes(key)) {
+      const ref = config.defaults.find(
+        (r: any) => r.cn === fields.cn && r.country === fields.country && +r.year === +d.period,
+      );
+      if (ref) fields.value = ref.value;
+    }
+    if (!b.key) {
+      set(fields);
+      return;
+    }
+    const next: any = { [b.key]: d[b.key].map((r: any, j: number) => (j === i ? fields : r)) };
+    if (b.key === 'processes' && key === 'process' && row.process) {
+      for (const k of ['goods', 'topGoods', 'buy', 'own', 'sources', 'balance', 'electricityByProcess'])
+        if (d[k]) next[k] = d[k].map((r: any) => (r.process === row.process ? { ...r, process: value } : r));
+    }
+    patch(next);
+  }
+  function add(b: any) {
+    const first = d.processes?.length === 1 ? d.processes[0].process : '';
+    const init: any = {
+      goods: { unit: d.goods?.[0]?.unit || 't' },
+      sources: { method: '计算法' },
+      supply: { name: '公共电网' },
+    };
+    patch({ [b.key]: [...(d[b.key] || []), { process: first, ...init[b.key] }] });
+  }
+  return (
+    <>
+      {step.sections.map((b: any) => {
+        const list = b.key ? d[b.key] || [] : [d];
+        return (
+          <section className="fr-section" key={b.title}>
+            <div className="fr-row">
+              <h3>{b.title}</h3>
+              {b.key && (
+                <button
+                  className="fr-link"
+                  id={'add-' + b.key}
+                  disabled={list.length >= b.max}
+                  onClick={() => add(b)}
+                >
+                  ＋ 添加一行
+                </button>
+              )}
+              {b.key === 'goods' && profiles.products.length > 0 && (
+                <select
+                  value=""
+                  aria-label="带入产品档案"
+                  onChange={(e) => {
+                    const p = profiles.products.find((x: any) => x.id === e.target.value);
+                    if (p)
+                      patch({
+                        goods: [
+                          ...list.filter((g: any) => g.cn || g.name || g.amount),
+                          { cn: p.cn, name: p.name, process: d.processes[0]?.process, unit: 't', annex: '是' },
+                        ],
+                      });
+                  }}
+                >
+                  <option value="">带入产品档案</option>
+                  {profiles.products.map((p: any) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {p.cn}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {b.key === 'topGoods' && (
+                <button
+                  className="fr-link"
+                  onClick={() => {
+                    const total = Number(sum(d.goods, 'amount'));
+                    if (!total) return;
+                    patch({
+                      topGoods: d.goods
+                        .slice()
+                        .sort((a: any, z: any) => +z.amount - +a.amount)
+                        .slice(0, 5)
+                        .map(({ cn, name, process, amount }: any) => ({
+                          cn,
+                          name,
+                          process,
+                          share: Math.floor((+amount / total) * 100000) / 1000,
+                        })),
+                    });
+                  }}
+                  disabled={!Number(sum(d.goods, 'amount'))}
+                >
+                  按产品产量生成
+                </button>
+              )}
+              {b.key === 'sources' && (
+                <button className="fr-link" onClick={() => patch({ total: rounded(sum(d.sources, 'emissions')) })}>
+                  汇总至设施直接排放
+                </button>
+              )}
+              {b.fields({})[0]?.key === 'formula' && (
+                <button className="fr-link" onClick={() => patch({ formula: '【自动】' + logic(d) })}>
+                  从排放源生成说明
+                </button>
+              )}
+            </div>
+            {b.help && <p>{b.help}</p>}
+            {!list.length && (
+              <small className={b.min && checked ? 'fr-error' : ''}>
+                {b.min ? '至少添加一行' : '无 · 涉及时添加明细'}
+              </small>
+            )}
+            {list.map((row: any, i: number) => (
+              <div key={i} className={b.key ? 'fr-line' : ''}>
+                {b.key && (
+                  <div className="fr-row">
+                    <strong>明细 {i + 1}</strong>
+                    {b.key === 'sources' && row.method === '计算法' && (
+                      <button
+                        className="fr-link"
+                        disabled={row.activity == null || row.factor == null}
+                        onClick={() => {
+                          const emissions = productValue(row);
+                          patch({
+                            sources: list.map((x: any, j: number) =>
+                              i === j ? { ...x, emissions, allocated: emissions } : x,
+                            ),
+                          });
+                        }}
+                      >
+                        按活动数据计算并归属
+                      </button>
+                    )}
+                    {list.length > b.min && (
+                      <button
+                        className="fr-link fr-danger"
+                        onClick={() => patch({ [b.key]: list.filter((_: any, j: number) => i !== j) })}
+                      >
+                        移除
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="fr-grid">
+                  {b.fields(row).map((f: any) => {
+                    const id = pathOf(b, i, f.key),
+                      error = issues.find((x: any) => !x.warn && x.id === id);
+                    return (
+                      <Entry
+                        key={id}
+                        id={id}
+                        d={d}
+                        config={config}
+                        row={row}
+                        field={f}
+                        error={checked || (row[f.key] != null && row[f.key] !== '') ? error : null}
+                        change={(key: string, v: any) => change(b, i, key, v)}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            {b.key && ['sources', 'goods', 'buy'].includes(b.key) && (
+              <p>
+                当前合计{' '}
+                {b.key === 'sources'
+                  ? rounded(sum(list, 'emissions')) + ' tCO₂e'
+                  : sum(list, 'amount') + ' ' + (b.key === 'buy' ? 't' : list[0]?.unit || '')}
+              </p>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+}

@@ -1,0 +1,673 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Download, FilePlus2, Files, History, Save } from 'lucide-react';
+import {
+  fresh,
+  layout,
+  project,
+  inspect,
+  example,
+  fromCalculation,
+  identity,
+  states,
+  types,
+  titleOf,
+  summaryOf,
+  template,
+} from '../lib/filing.mjs';
+import { companyReport } from '../lib/profile-data.mjs';
+import { filingApi, shared } from '../browser/filing-store.mjs';
+import { bundle } from '../browser/filing-word.mjs';
+import { FilingFields } from './filing-fields';
+import './filings.css';
+
+const uid = () =>
+  crypto.randomUUID?.() ||
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
+const stamp = (t: string) => new Date(t).toLocaleString('zh-CN', { hour12: false });
+function download(versions: any[]) {
+  const { name, bytes } = bundle(versions);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+export default function Filings({ profiles, input, result, config, onDirty }: any) {
+  const [rows, setRows] = useState<any[]>([]),
+    [user, setUser] = useState<any>(),
+    [item, setItem] = useState<any>(),
+    [index, move] = useState(0),
+    [checked, check] = useState(false),
+    [name, rename] = useState(''),
+    [dirty, mark] = useState(false);
+  const [err, error] = useState(''),
+    [msg, tell] = useState(''),
+    [busy, setBusy] = useState(false),
+    [filter, setFilter] = useState<any>({}),
+    [selected, select] = useState<string[]>([]),
+    [history, show] = useState(''),
+    [users, setUsers] = useState<any[]>([]),
+    [help, guide] = useState(false);
+  const lock = useRef(false);
+  const review = ['admin', 'reviewer', 'local'].includes(user?.role),
+    write = user?.role !== 'reviewer';
+  function changed(v: boolean) {
+    mark(v);
+    onDirty.current = v;
+  }
+  useEffect(() => {
+    if (!dirty) return;
+    const leave = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', leave);
+    return () => window.removeEventListener('beforeunload', leave);
+  }, [dirty]);
+  async function run(fn: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    error('');
+    tell('');
+    try {
+      await fn();
+    } catch (e: any) {
+      error(e.message || '操作失败，请检查存储空间或网络');
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  }
+  async function refresh() {
+    const who = await filingApi('session');
+    setUser(who);
+    if (!who?.name) {
+      setRows([]);
+      select([]);
+      show('');
+    }
+    if (who?.name) setRows(await filingApi('list'));
+  }
+  useEffect(() => {
+    void run(refresh);
+  }, []);
+  const d = item?.data,
+    steps: any[] = d ? layout(d) : [],
+    issues: any[] = d ? inspect(d, config) : [],
+    errors = issues.filter((x) => !x.warn);
+  const visible = rows
+    .filter(
+      (r) =>
+        ['period', 'type'].every((k) => !filter[k] || r.data[k] === filter[k]) &&
+        (!filter.status || r.status === filter.status) &&
+        (!filter.q || titleOf(r.data).includes(filter.q)),
+    )
+    .sort((a, b) => b.updated.localeCompare(a.updated));
+  const chosen = visible.filter((r) => selected.includes(r.id) && r.status !== '暂存' && r.versions.length);
+  const opened = rows.find((r) => r.id === history);
+  function go(s: number, id = '') {
+    move(s);
+    requestAnimationFrame(() => {
+      const el = document.getElementById(id || 'fr-top');
+      el?.scrollIntoView({ block: 'start' });
+      if (id) el?.focus({ preventScroll: true });
+    });
+  }
+  function open(data: any, r?: any) {
+    setItem(r || { id: uid(), rev: 0, data, status: '暂存' });
+    changed(!r);
+    check(false);
+    rename('');
+    show('');
+    error('');
+    tell('');
+    go(0);
+  }
+  function back() {
+    if (dirty && !confirm('当前修改未暂存，确定离开？')) return;
+    setItem(null);
+    changed(false);
+    error('');
+    tell('');
+    void run(refresh);
+  }
+  function edit(data: any) {
+    if (data.type !== d.type || data.industry !== d.industry) {
+      if (!confirm('将切换填报模板，未适用的字段会清除。确定切换？')) return;
+      if (data.industry !== d.industry) {
+        const defaults = fresh(data.type, data.industry, data.period).goods[0];
+        data = { ...data, goods: data.goods.map((r: any) => ({ ...r, ...defaults })) };
+      }
+      data =
+        data.type !== d.type && data.type === types[1]
+          ? summaryOf(data)
+          : project({ ...fresh(data.type, data.industry, data.period), ...data });
+    }
+    setItem({ ...item, data });
+    changed(true);
+    tell('');
+    error('');
+  }
+  async function act(r: any, action: string, extra: any = {}) {
+    const next = await filingApi(action, { id: r.id, rev: r.rev, ...extra }, config);
+    setRows((prev) => [next, ...prev.filter((x) => x.id !== r.id)].filter((x) => !x.deleted));
+    if (item?.id === r.id) {
+      setItem(next);
+      changed(false);
+    }
+    return next;
+  }
+  function save(action: string) {
+    if (action !== '暂存') {
+      check(true);
+      if (errors.length) {
+        go(steps.length);
+        return;
+      }
+    }
+    void run(async () => {
+      const next = await act(item, action, { data: d, filename: name.trim() || titleOf(d) });
+      if (action === '生成') download([next.versions[next.versions.length - 1]]);
+      if (action === '提交') {
+        setItem(null);
+        setFilter({});
+        show(next.id);
+      }
+      tell(
+        action === '暂存'
+          ? '已暂存 · ' + stamp(next.updated)
+          : action === '提交'
+            ? shared()
+              ? '已提交至本企业核查队列'
+              : '已在本机提交，未向外部发送'
+            : '已生成并保留 V' + next.versions.length,
+      );
+    });
+  }
+  function batch(list: any[], version?: number) {
+    void run(async () => {
+      const versions = [];
+      for (const r of list) {
+        const n = version ?? r.versions.length - 1;
+        const next = await act(r, '导出', { version: n });
+        versions.push(next.versions[n]);
+      }
+      download(versions);
+      select([]);
+      tell('已导出 ' + versions.length + ' 份报告');
+    });
+  }
+  const feedback = (
+    <>
+      {err && (
+        <div role="alert" className="fr-banner fr-error">
+          {err}
+        </div>
+      )}
+      {msg && (
+        <div role="status" className="fr-banner">
+          {msg}
+        </div>
+      )}
+    </>
+  );
+  function account(action: string, e: any) {
+    e.preventDefault();
+    const form = e.currentTarget,
+      values = Object.fromEntries(new FormData(form));
+    void run(async () => {
+      await filingApi(action, values);
+      form.reset();
+      await refresh();
+      if (action === 'create') setUsers(await filingApi('users'));
+      tell('操作成功');
+    });
+  }
+  if (!user?.name)
+    return (
+      <section className="ws-card fr">
+        {feedback}
+        {user && shared() ? (
+          <form className="fr-row" onSubmit={(e) => account('login', e)}>
+            <h3>团队报告库</h3>
+            <input required name="name" placeholder="账号" />
+            <input required type="password" name="password" placeholder="密码" />
+            <button className="button primary">登录</button>
+          </form>
+        ) : (
+          <button className="fr-link" onClick={() => run(refresh)}>
+            加载报告库
+          </button>
+        )}
+      </section>
+    );
+  const tool = (label: string, fn: () => void, danger = false) => (
+    <button className={'fr-link ' + (danger ? 'fr-danger' : '')} onClick={fn}>
+      {label}
+    </button>
+  );
+  const controls = (
+    <div className="fr-row">
+      <button className="button secondary" onClick={() => save('暂存')}>
+        <Save size={15} />
+        暂存
+      </button>
+      <button
+        className="button secondary"
+        onClick={() => {
+          check(true);
+          go(steps.length);
+        }}
+      >
+        全量校验 {errors.length || '✓'}
+      </button>
+      {index < steps.length ? (
+        <button className="button primary" onClick={() => go(index + 1)}>
+          下一步 →
+        </button>
+      ) : (
+        <>
+          <button className="button primary" onClick={() => save('生成')}>
+            <Download size={15} />
+            生成 Word
+          </button>
+          <button className="button secondary" onClick={() => save('提交')}>
+            {shared() ? '提交核查' : '提交本机核查'}
+          </button>
+        </>
+      )}
+    </div>
+  );
+  if (item)
+    return (
+      <fieldset disabled={busy} className="fr" id="fr-top">
+        <section className="ws-card">
+          <div className="fr-row">
+            {tool('← 报告列表', back)}
+            <strong>
+              {d.type} · {d.industry} · {d.period}
+            </strong>
+            <small>{dirty ? '修改未暂存' : item.status}</small>
+            <span className="fr-grow" />
+            {controls}
+          </div>
+          {feedback}
+          {!checked && errors.length > 0 && (
+            <small>
+              已完成 {steps.filter((_: any, i: number) => !errors.some((x) => x.s === i)).length} / {steps.length}{' '}
+              步 · 点击全量校验可定位待补充的字段。
+            </small>
+          )}
+          {item.reason && <p className="fr-error">上次驳回意见 · {item.reason}</p>}
+          {d.demo && <p>演示数据仅供试填，请勿用于申报。</p>}
+          <nav className="fr-steps">
+            {[...steps, { title: '校验与导出' }].map((s: any, i: number) => {
+              const count = errors.filter((x) => x.s === i).length;
+              return (
+                <button
+                  key={i}
+                  aria-current={index === i ? 'step' : undefined}
+                  onClick={() => {
+                    if (i === steps.length) check(true);
+                    go(i);
+                  }}
+                >
+                  <span>{i + 1}</span>
+                  {s.title}
+                  <small>
+                    {i === steps.length ? errors.length + ' 项待改' : count ? count + ' 项待补充' : '✓ 已完成'}
+                  </small>
+                </button>
+              );
+            })}
+          </nav>
+          {index === 0 && (
+            <div className="fr-row fr-import">
+              <strong>复用资料</strong>
+              <select
+                aria-label="关联设施"
+                value=""
+                onChange={(e) => {
+                  const r = profiles.companies.find((x: any) => x.id === e.target.value);
+                  if (r) edit({ ...d, ...identity(companyReport(r)) });
+                }}
+              >
+                <option value="">选择企业设施（{profiles.companies.length}）</option>
+                {profiles.companies.map((r: any) => (
+                  <option key={r.id} value={r.id}>
+                    {r.operatorName || r.name} · {r.name} · {r.city}
+                  </option>
+                ))}
+              </select>
+              {d.type === types[1] && (
+                <select
+                  value=""
+                  aria-label="同步完整报告"
+                  onChange={(e) => {
+                    const r = rows.find((r) => r.id === e.target.value);
+                    if (r && confirm('用完整报告覆盖当前共用字段？')) edit(summaryOf(r.data));
+                  }}
+                >
+                  <option value="">从完整报告同步</option>
+                  {rows
+                    .filter((r) => r.data.type === types[0])
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {titleOf(r.data)}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </div>
+          )}
+          {steps[index] ? (
+            <FilingFields
+              step={steps[index]}
+              d={d}
+              set={edit}
+              issues={issues}
+              checked={checked}
+              config={config}
+              profiles={profiles}
+            />
+          ) : (
+            <>
+              <h3>全量校验</h3>
+              {!errors.length && (
+                <div className="fr-banner">
+                  <CheckCircle2 size={16} /> 必填及一致性检查通过，可生成报告。
+                </div>
+              )}
+              {[false, true].map((warn) => (
+                <section key={String(warn)} className="fr-section">
+                  <h3>
+                    {warn ? '预警 · 建议核实' : '错误 · 必须修改'}（{issues.filter((x) => x.warn === warn).length}
+                    ）
+                  </h3>
+                  {issues
+                    .filter((x) => x.warn === warn)
+                    .map((x, i) => (
+                      <button className="fr-issue" key={i} onClick={() => go(x.s, x.id)}>
+                        <strong>{x.label}</strong>
+                        <span>{x.message} →</span>
+                      </button>
+                    ))}
+                </section>
+              ))}
+              <label className="fr-field">
+                导出文件名
+                <input value={name} placeholder={titleOf(d)} onChange={(e) => rename(e.target.value)} />
+              </label>
+              <p>
+                模板 {user.tag || template} · 按附件 IV
+                内容编排，提交前请复核。进口电力专用附录与主报告分别生成，打包为 ZIP。
+              </p>
+            </>
+          )}
+          <div className="fr-row fr-bottom">
+            {index > 0 && (
+              <button className="fr-link" onClick={() => go(index - 1)}>
+                <ArrowLeft size={15} />
+                上一步
+              </button>
+            )}
+            <span className="fr-grow" />
+            {controls}
+          </div>
+        </section>
+      </fieldset>
+    );
+  return (
+    <fieldset disabled={busy} className="fr" id="fr-top">
+      {feedback}
+      {shared() && (
+        <section className="ws-card">
+          <div className="fr-row">
+            <strong>
+              {user.org} · {user.name}
+            </strong>
+            {user.due && <span className="fr-error">请更新密码</span>}
+            {tool('退出团队', () =>
+              run(async () => {
+                await filingApi('logout');
+                setUser({});
+                setRows([]);
+                setUsers([]);
+                select([]);
+                show('');
+              }),
+            )}
+          </div>
+          <details>
+            <summary>账户设置</summary>
+            <form className="fr-row" onSubmit={(e) => account('password', e)}>
+              <input type="password" name="current" placeholder="当前密码" required />
+              <input required name="password" type="password" placeholder="新密码，至少 12 位" />
+              <button className="button secondary">修改密码</button>
+            </form>
+            {user.role === 'admin' && (
+              <>
+                <form className="fr-row" onSubmit={(e) => account('settings', e)}>
+                  <label>
+                    模板版本标识 <input required name="tag" defaultValue={user.tag} />
+                  </label>
+                  <label>
+                    改密提醒天数{' '}
+                    <input required type="number" name="days" defaultValue={user.days} min={1} max={365} />
+                  </label>
+                  <button className="button secondary">保存设置</button>
+                </form>
+                <form className="fr-row" onSubmit={(e) => account('create', e)}>
+                  <input name="org" required placeholder="企业编号" />
+                  <input required name="name" placeholder="账号" />
+                  <input name="password" required type="password" placeholder="初始密码" />
+                  <select name="role">
+                    <option value="operator">运营商</option>
+                    <option value="reviewer">核查员</option>
+                  </select>
+                  <button className="button primary">新增账号</button>
+                </form>
+                {tool('查询账号', () => run(async () => setUsers(await filingApi('users'))))}
+                {users.map((u) => (
+                  <p key={u.name}>
+                    {u.org} · {u.name} · {u.role}{' '}
+                    {u.role !== 'admin' &&
+                      tool(u.disabled ? '启用' : '停用', () =>
+                        run(async () => {
+                          await filingApi('toggle', { name: u.name });
+                          setUsers(await filingApi('users'));
+                        }),
+                      )}
+                  </p>
+                ))}
+              </>
+            )}
+          </details>
+        </section>
+      )}
+      <section className="ws-card">
+        <div className="fr-row">
+          <h3>运营商排放报告</h3>
+          <span className="fr-grow" />
+          {tool(help ? '收起说明' : '填报指南', () => guide(!help))}
+        </div>
+        <p>
+          {shared()
+            ? '团队库按企业授权。核算与企业资料仍保存在本机。'
+            : '免登录 · 报告保存在此浏览器，清除网站数据会丢失。本机核查仅供内部演示。'}
+        </p>
+        {help && (
+          <div className="fr-banner">
+            先关联设施，再按工艺填报产品和排放源。CN 是八位商品编码，UN/LOCODE 是设施所在地代码，EORI
+            用于识别申报人。选择“全量校验”后点击问题定位，生成 Word 会保留版本。
+            <a href="https://eur-lex.europa.eu/eli/reg_impl/2025/2547/oj/eng" target="_blank" rel="noreferrer">
+              {' '}
+              查看附件 IV 原文 ↗
+            </a>
+          </div>
+        )}
+        {write && (
+          <div className="fr-row">
+            <button className="button primary" onClick={() => open(fresh())}>
+              <FilePlus2 size={16} />
+              新建完整报告
+            </button>
+            <button className="button secondary" onClick={() => open(fresh(types[1]))}>
+              <Files size={16} />
+              新建简明报告
+            </button>
+            <button className="button secondary" onClick={() => open(fromCalculation(input, result, config))}>
+              {result?.products?.length ? '从实际值核算带入' : '带入当前核算资料'}
+            </button>
+            {tool('试填铝制品示例', () => open(example()))}
+          </div>
+        )}
+      </section>
+      <section className="ws-card">
+        <div className="fr-row">
+          <h3>报告列表 · {visible.length}</h3>
+          <span className="fr-grow" />
+          <input
+            type="search"
+            placeholder="搜索运营商或设施"
+            value={filter.q || ''}
+            onChange={(e) => setFilter({ ...filter, q: e.target.value })}
+          />
+          {['period', 'type', 'status'].map((k, i) => (
+            <select
+              aria-label={k}
+              key={k}
+              value={filter[k] || ''}
+              onChange={(e) => setFilter({ ...filter, [k]: e.target.value })}
+            >
+              <option value="">{['全部年度', '报告类型', '全部状态'][i]}</option>
+              {[Array.from(new Set(rows.map((r) => r.data.period))).filter(Boolean), types, states][i].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          ))}
+          <button className="button secondary" disabled={!chosen.length} onClick={() => batch(chosen)}>
+            批量导出 {chosen.length || ''}
+          </button>
+          {tool('刷新', () => run(refresh))}
+        </div>
+        <div className="ws-table">
+          <table>
+            <thead>
+              <tr>
+                <th>选择</th>
+                <th>运营商 / 设施</th>
+                <th>年度 · 类型</th>
+                <th>状态</th>
+                <th>最近操作</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!visible.length && (
+                <tr>
+                  <td colSpan={6}>暂无匹配报告。可新建报告或试填铝制品示例。</td>
+                </tr>
+              )}
+              {visible.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={'选择 ' + titleOf(r.data)}
+                      disabled={!r.versions.length || r.status === '暂存'}
+                      checked={selected.includes(r.id)}
+                      onChange={(e) =>
+                        select(e.target.checked ? [...selected, r.id] : selected.filter((x) => x !== r.id))
+                      }
+                    />
+                  </td>
+                  <td>
+                    <strong>{r.data.operator || '未填运营商'}</strong>
+                    <br />
+                    {r.data.facility || '未填设施'}
+                    {r.data.demo && ' · 示例'}
+                    {user.role === 'admin' && ' · ' + r.org}
+                  </td>
+                  <td>
+                    {r.data.period} · {r.data.type}
+                  </td>
+                  <td>
+                    <span className="fr-state">{r.status}</span>
+                  </td>
+                  <td>{stamp(r.updated)}</td>
+                  <td>
+                    <div className="fr-row">
+                      {write &&
+                        ['暂存', '待提交', '已驳回'].includes(r.status) &&
+                        tool('编辑', () => open(r.data, r))}
+                      {write && tool('复制', () => open({ ...r.data, period: '' }))}
+                      {write && r.data.type === types[0] && tool('转简明', () => open(summaryOf(r.data)))}
+                      {tool('版本与记录', () => show(history === r.id ? '' : r.id))}
+                      {!!r.versions.length && r.status !== '暂存' && tool('下载', () => batch([r]))}
+                      {review && r.status === '已提交' && (
+                        <>
+                          {tool('驳回', () => {
+                            const reason = prompt('请填写驳回意见');
+                            if (reason?.trim())
+                              void run(async () => {
+                                await act(r, '驳回', { reason });
+                              });
+                          })}
+                          {tool('归档', () => {
+                            if (confirm('归档后不可修改，确认归档？'))
+                              void run(async () => {
+                                await act(r, '归档');
+                              });
+                          })}
+                        </>
+                      )}
+                      {write &&
+                        ((r.status === '暂存' && !r.everSubmitted) ||
+                          (user.role === 'admin' && r.everSubmitted)) &&
+                        tool(
+                          '删除',
+                          () => {
+                            if (confirm('确认删除此报告及保留版本？'))
+                              void run(async () => {
+                                await act(r, '删除');
+                              });
+                          },
+                          true,
+                        )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {opened && (
+          <div className="fr-section">
+            <div className="fr-row">
+              <History size={16} />
+              <strong>{titleOf(opened.data)}</strong>
+              {tool('关闭', () => show(''))}
+            </div>
+            {opened.versions.map((v: any, i: number) => (
+              <p className="fr-row" key={i}>
+                V{i + 1} · {stamp(v.time)} · {v.data.author} · {v.template}
+                {tool('下载此版', () => batch([opened], i))}
+                {write && tool('恢复为新草稿', () => open(v.data))}
+              </p>
+            ))}
+            <details open>
+              <summary>操作记录</summary>
+              {[...opened.logs].reverse().map((x: any, i: number) => (
+                <p key={i}>
+                  {stamp(x.time)} · {x.name} · {x.action} {x.note}
+                </p>
+              ))}
+            </details>
+          </div>
+        )}
+      </section>
+    </fieldset>
+  );
+}

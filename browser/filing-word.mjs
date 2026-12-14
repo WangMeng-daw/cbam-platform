@@ -1,0 +1,123 @@
+import { strToU8, zipSync } from 'fflate';
+import { layout, project, rounded, titleOf } from '../lib/filing.mjs';
+const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const esc = (s) =>
+  String(s)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+const p = (text, size = 20, bold = false, color = '233E36', level = -1) =>
+  '<w:p><w:pPr>' +
+  (level >= 0 ? '<w:keepNext/>' : '') +
+  '<w:spacing w:before="' +
+  (level >= 0 ? 170 : 40) +
+  '" w:after="80"/>' +
+  (level >= 0 ? '<w:outlineLvl w:val="' + level + '"/>' : '') +
+  '</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="宋体"/>' +
+  (bold ? '<w:b/>' : '') +
+  '<w:color w:val="' +
+  color +
+  '"/><w:sz w:val="' +
+  size +
+  '"/></w:rPr>' +
+  esc(text)
+    .split('\n')
+    .map((line) => '<w:t xml:space="preserve">' + line + '</w:t>')
+    .join('<w:br/>') +
+  '</w:r></w:p>';
+const cell = (s, k) =>
+  '<w:tc><w:tcPr><w:tcW w:w="' +
+  (k ? 3450 : 6000) +
+  '" w:type="dxa"/>' +
+  (k ? '<w:shd w:fill="EBF2E8"/>' : '') +
+  '</w:tcPr>' +
+  p(s, 20, k) +
+  '</w:tc>';
+const table = (rows) =>
+  '<w:tbl><w:tblPr><w:tblW w:w="9450" w:type="dxa"/><w:tblBorders>' +
+  ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
+    .map((x) => '<w:' + x + ' w:val="single" w:sz="5" w:color="CBD9D0"/>')
+    .join('') +
+  '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3450"/><w:gridCol w:w="6000"/></w:tblGrid>' +
+  rows.map(([label, value]) => '<w:tr>' + cell(label, true) + cell(value, false) + '</w:tr>').join('') +
+  '</w:tbl>';
+function printField(f, v) {
+  if (v == null || v === '') return '无';
+  if (Array.isArray(v)) return v.join('、');
+  if (f.kind === 'pct') return v + ' %';
+  if (f.kind !== 'num') return v;
+  const unit = f.hint;
+  const n = f.label.includes('因子') ? rounded(v, 3) : unit.startsWith('tCO₂') ? rounded(v) : v;
+  return n + (unit && !unit.includes('合计') ? ' ' + unit : '');
+}
+export function word(version, annex = -1) {
+  const d = project(version.data, false),
+    isAnnex = annex >= 0;
+  const docTitle = isAnnex
+    ? '1.1.1 进口电力申报人专用附录'
+    : d.type === '完整报告'
+      ? '1.1 运营商完整排放报告'
+      : '1.2 运营商简明排放报告';
+  let body =
+    p('CBAM    /    ' + d.period + '    ·    ' + version.template, 19, true, '557957') +
+    p(docTitle, 34, true, '184B3A', 0);
+  if (d.demo) body += p('演示数据 · 仅供试填', 22, true, 'AD512C');
+  body += p(d.operator + '    /    ' + d.facility + '    ·    ' + version.time.slice(0, 10));
+  if (isAnnex)
+    body += table([
+      ['设施识别码', d.registry],
+      ['报告期', d.period],
+    ]);
+  for (const step of layout(d)) {
+    if ((step.title === '进口电力附录') !== isAnnex) continue;
+    body += p(step.title, 26, true, '226149', 1);
+    for (const b of step.sections) {
+      const list = b.key ? (isAnnex ? [d.annexes[annex]] : d[b.key]) : [d];
+      if (!list.length) body += p(b.title, 21, true, '285A48', 2) + p('无');
+      list.forEach((row, i) => {
+        body += p(b.title + (list.length > 1 ? ' · ' + (i + 1) : ''), 21, true, '285A48', 2);
+        const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key])]);
+        if (b.key === 'goods' && d.type === '完整报告' && ['氢气', '电力', '其他'].includes(d.industry))
+          fields.push(['行业参数', '不适用']);
+        body += table(fields);
+      });
+    }
+  }
+  const main =
+    xml +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    body +
+    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1000" w:right="1200" w:bottom="1100" w:left="1200" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr></w:body></w:document>';
+  return zipSync({
+    '[Content_Types].xml': strToU8(
+      xml +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    ),
+    '_rels/.rels': strToU8(
+      xml +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    ),
+    'word/document.xml': strToU8(main),
+  });
+}
+export function bundle(versions) {
+  const files = {};
+  for (const [i, v] of versions.entries()) {
+    const name =
+      (versions.length > 1 ? i + 1 + '_' : '') +
+      (v.filename || titleOf(v.data))
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+        .replace(/\.docx$/i, '')
+        .slice(0, 150);
+    files[name + '.docx'] = word(v);
+    if (v.data.imported === '是' && v.data.type === '完整报告')
+      v.data.annexes.forEach((r, j) => {
+        files[name + '_附录' + (j + 1) + '_' + r.eori.replace(/[^A-Z0-9]/g, '') + '.docx'] = word(v, j);
+      });
+  }
+  const names = Object.keys(files);
+  return names.length === 1
+    ? { name: names[0], bytes: files[names[0]] }
+    : { name: 'CBAM_排放报告.zip', bytes: zipSync(files, { level: 0 }) };
+}
