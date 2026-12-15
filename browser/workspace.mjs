@@ -1,3 +1,4 @@
+import {scopedStorage} from './device-accounts.mjs';
 import {prepareCompany,prepareProducts} from '../lib/profile-data.mjs';
 export const WORKSPACE_KEY='cbam-workspace-v1';
 export const emptyWorkspace=()=>({schema:1,companies:[],products:[],models:[],modelTrash:[],factors:[]});
@@ -19,5 +20,5 @@ export function validateWorkspace(value){
  }
  return value;
 }
-export function readWorkspace(storage=localStorage){const raw=storage.getItem(WORKSPACE_KEY);return raw?validateWorkspace(JSON.parse(raw)):emptyWorkspace();}
-export function writeWorkspace(value,storage=localStorage){validateWorkspace(value);storage.setItem(WORKSPACE_KEY,JSON.stringify(value));return value;}
+export function readWorkspace(storage=scopedStorage()){const raw=storage.getItem(WORKSPACE_KEY);return raw?validateWorkspace(JSON.parse(raw)):emptyWorkspace();}
+export function writeWorkspace(value,storage=scopedStorage()){validateWorkspace(value);storage.setItem(WORKSPACE_KEY,JSON.stringify(value));return value;}

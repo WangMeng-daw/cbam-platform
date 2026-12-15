@@ -1,7 +1,10 @@
+import { session, recordEvent } from '../browser/device-accounts.mjs';
+import { roles } from './device-accounts';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Download, FilePlus2, Files, History, Save } from 'lucide-react';
 import {
   fresh,
+  importFiling,
   layout,
   project,
   inspect,
@@ -32,7 +35,7 @@ function download(versions: any[]) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-export default function Filings({ profiles, input, result, config, onDirty }: any) {
+export default function Filings({ profiles, input, result, config, onDirty, go: navTo }: any) {
   const [rows, setRows] = useState<any[]>([]),
     [user, setUser] = useState<any>(),
     [item, setItem] = useState<any>(),
@@ -49,7 +52,7 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
     [users, setUsers] = useState<any[]>([]),
     [help, guide] = useState(false);
   const lock = useRef(false);
-  const review = ['admin', 'reviewer', 'local'].includes(user?.role),
+  const review = ['admin', 'local'].includes(user?.role),
     write = user?.role !== 'reviewer';
   function changed(v: boolean) {
     mark(v);
@@ -106,6 +109,13 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
     .sort((a, b) => b.updated.localeCompare(a.updated));
   const chosen = visible.filter((r) => selected.includes(r.id) && r.status !== '暂存' && r.versions.length);
   const opened = rows.find((r) => r.id === history);
+  const fieldTitles = new Map<string, string>();
+  if (opened)
+    for (const step of layout(opened.data))
+      for (const section of step.sections) {
+        if (section.key) fieldTitles.set(section.key, section.title);
+        else for (const f of section.fields()) fieldTitles.set(f.key, f.label);
+      }
   function go(s: number, id = '') {
     move(s);
     requestAnimationFrame(() => {
@@ -115,6 +125,12 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
     });
   }
   function open(data: any, r?: any) {
+    if (!r && session() && !data.demo) {
+      const facility = profiles.companies.length === 1 ? identity(companyReport(profiles.companies[0])) : {};
+      data = { ...data, ...Object.fromEntries(Object.entries(facility).filter(([k, v]) => !!v && !data[k])) };
+      data.author = user.name;
+      if (!data.operator) data.operator = user.org;
+    }
     setItem(r || { id: uid(), rev: 0, data, status: '暂存' });
     changed(!r);
     check(false);
@@ -178,7 +194,7 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
         action === '暂存'
           ? '已暂存 · ' + stamp(next.updated)
           : action === '提交'
-            ? shared()
+            ? shared() || session()
               ? '已提交至本企业核查队列'
               : '已在本机提交，未向外部发送'
             : '已生成并保留 V' + next.versions.length,
@@ -247,6 +263,22 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
       {label}
     </button>
   );
+  function validationFile() {
+    const text = [
+      titleOf(d),
+      '全量校验结果',
+      errors.length + ' 项错误，' + (issues.length - errors.length) + ' 项预警',
+      ...issues.map((x) => [x.warn ? '预警' : '错误', steps[x.s].title, x.label, x.message].join(' ｜ ')),
+    ].join('\n');
+    void run(async () => {
+      if (session()) await recordEvent('导出校验清单', item.id);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: 'text/plain;charset=utf-8' }));
+      a.download = 'CBAM-校验清单.txt';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    });
+  }
   const controls = (
     <div className="fr-row">
       <button className="button secondary" onClick={() => save('暂存')}>
@@ -273,7 +305,7 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
             生成 Word
           </button>
           <button className="button secondary" onClick={() => save('提交')}>
-            {shared() ? '提交核查' : '提交本机核查'}
+            {shared() || session() ? '提交核查' : '提交本机核查'}
           </button>
         </>
       )}
@@ -330,7 +362,10 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
                 value=""
                 onChange={(e) => {
                   const r = profiles.companies.find((x: any) => x.id === e.target.value);
-                  if (r) edit({ ...d, ...identity(companyReport(r)) });
+                  if (r) {
+                    const info = identity(companyReport(r));
+                    edit({ ...d, ...info, author: d.author || info.author });
+                  }
                 }}
               >
                 <option value="">选择企业设施（{profiles.companies.length}）</option>
@@ -373,7 +408,10 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
             />
           ) : (
             <>
-              <h3>全量校验</h3>
+              <div className="fr-row">
+                <h3>全量校验</h3>
+                {tool('下载校验清单', validationFile)}
+              </div>
               {!errors.length && (
                 <div className="fr-banner">
                   <CheckCircle2 size={16} /> 必填及一致性检查通过，可生成报告。
@@ -494,12 +532,23 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
         </div>
         <p>
           {shared()
-            ? '团队库按企业授权。核算与企业资料仍保存在本机。'
-            : '免登录 · 报告保存在此浏览器，清除网站数据会丢失。本机核查仅供内部演示。'}
+            ? '团队库按企业授权。'
+            : session()
+              ? user.org +
+                ' · ' +
+                roles[user.role] +
+                (write ? ' · 报告在本机加密保存。' : ' · 只读查看本企业已提交的报告。')
+              : '免登录 · 资料保存在当前浏览器，与账号资料分开。'}
+          {!shared() && (
+            <button className="fr-link" onClick={() => navTo('accounts')}>
+              {session() ? '账号管理' : '登录或管理账号'} →
+            </button>
+          )}
         </p>
         {help && (
           <div className="fr-banner">
-            先关联设施，再按工艺填报产品和排放源。CN 是八位商品编码，UN/LOCODE 是设施所在地代码，EORI
+            先关联设施，再按工艺填报产品和排放源。可在同一浏览器导入 ERP 导出的 JSON，参考示例字段，真实数据请去掉
+            demo 字段。导入仅建立新草稿。 CN 是八位商品编码，UN/LOCODE 是设施所在地代码，EORI
             用于识别申报人。选择“全量校验”后点击问题定位，生成 Word 会保留版本。
             <a href="https://eur-lex.europa.eu/eli/reg_impl/2025/2547/oj/eng" target="_blank" rel="noreferrer">
               {' '}
@@ -521,6 +570,35 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
               {result?.products?.length ? '从实际值核算带入' : '带入当前核算资料'}
             </button>
             {tool('试填铝制品示例', () => open(example()))}
+            <label className="button secondary ws-upload">
+              导入 ERP 数据
+              <input
+                aria-label="导入 ERP 数据"
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  void run(async () => {
+                    if (file.size > 2000000) throw Error('导入文件不能超过 2 MB');
+                    const data = importFiling(JSON.parse(await file.text()));
+                    if (session()) await recordEvent('导入 ERP 数据');
+                    open(data);
+                  });
+                }}
+              />
+            </label>
+            {tool('下载导入示例', () => {
+              const a = document.createElement('a');
+              a.download = 'CBAM-ERP.json';
+              const sample: any = example();
+              a.href = URL.createObjectURL(
+                new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' }),
+              );
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+            })}
           </div>
         )}
       </section>
@@ -547,16 +625,18 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
               ))}
             </select>
           ))}
-          <button className="button secondary" disabled={!chosen.length} onClick={() => batch(chosen)}>
-            批量导出 {chosen.length || ''}
-          </button>
+          {write && (
+            <button className="button secondary" disabled={!chosen.length} onClick={() => batch(chosen)}>
+              批量导出 {chosen.length || ''}
+            </button>
+          )}
           {tool('刷新', () => run(refresh))}
         </div>
         <div className="ws-table">
           <table>
             <thead>
               <tr>
-                <th>选择</th>
+                {write && <th>选择</th>}
                 <th>运营商 / 设施</th>
                 <th>年度 · 类型</th>
                 <th>状态</th>
@@ -572,17 +652,19 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
               )}
               {visible.map((r) => (
                 <tr key={r.id}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={'选择 ' + titleOf(r.data)}
-                      disabled={!r.versions.length || r.status === '暂存'}
-                      checked={selected.includes(r.id)}
-                      onChange={(e) =>
-                        select(e.target.checked ? [...selected, r.id] : selected.filter((x) => x !== r.id))
-                      }
-                    />
-                  </td>
+                  {write && (
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={'选择 ' + titleOf(r.data)}
+                        disabled={!r.versions.length || r.status === '暂存'}
+                        checked={selected.includes(r.id)}
+                        onChange={(e) =>
+                          select(e.target.checked ? [...selected, r.id] : selected.filter((x) => x !== r.id))
+                        }
+                      />
+                    </td>
+                  )}
                   <td>
                     <strong>{r.data.operator || '未填运营商'}</strong>
                     <br />
@@ -604,8 +686,17 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
                         tool('编辑', () => open(r.data, r))}
                       {write && tool('复制', () => open({ ...r.data, period: '' }))}
                       {write && r.data.type === types[0] && tool('转简明', () => open(summaryOf(r.data)))}
-                      {tool('版本与记录', () => show(history === r.id ? '' : r.id))}
-                      {!!r.versions.length && r.status !== '暂存' && tool('下载', () => batch([r]))}
+                      {tool('查看报告', () =>
+                        run(async () => {
+                          if (session()) await recordEvent('查看报告', r.id);
+                          show(r.id);
+                          requestAnimationFrame(() =>
+                            document.getElementById('review-panel')?.scrollIntoView({ block: 'start' }),
+                          );
+                        }),
+                      )}
+                      {write && tool('版本与记录', () => show(history === r.id ? '' : r.id))}
+                      {write && !!r.versions.length && r.status !== '暂存' && tool('下载', () => batch([r]))}
                       {review && r.status === '已提交' && (
                         <>
                           {tool('驳回', () => {
@@ -644,27 +735,55 @@ export default function Filings({ profiles, input, result, config, onDirty }: an
           </table>
         </div>
         {opened && (
-          <div className="fr-section">
+          <div className="fr-section" id="review-panel" style={{ scrollMarginTop: 100 }}>
             <div className="fr-row">
               <History size={16} />
               <strong>{titleOf(opened.data)}</strong>
               {tool('关闭', () => show(''))}
             </div>
-            {opened.versions.map((v: any, i: number) => (
-              <p className="fr-row" key={i}>
-                V{i + 1} · {stamp(v.time)} · {v.data.author} · {v.template}
-                {tool('下载此版', () => batch([opened], i))}
-                {write && tool('恢复为新草稿', () => open(v.data))}
-              </p>
-            ))}
-            <details open>
-              <summary>操作记录</summary>
-              {[...opened.logs].reverse().map((x: any, i: number) => (
-                <p key={i}>
-                  {stamp(x.time)} · {x.name} · {x.action} {x.note}
+            <div className="fr-review">
+              {layout(opened.data).map((step: any) => (
+                <details key={step.title} open={!write}>
+                  <summary>{step.title}</summary>
+                  {step.sections.map((b: any) => (
+                    <div key={b.title}>
+                      <strong>{b.title}</strong>
+                      {(b.key ? opened.data[b.key] || [] : [opened.data]).map((r: any, i: number) => (
+                        <dl key={i}>
+                          {b.fields(r).flatMap((f: any) => [
+                            <dt key={f.key}>{f.label}</dt>,
+                            <dd key={'v' + f.key}>
+                              {String(r[f.key] ?? '无') || '无'}{' '}
+                              {typeof f.hint === 'string' && f.kind === 'num' ? f.hint : ''}
+                            </dd>,
+                          ])}
+                        </dl>
+                      ))}
+                    </div>
+                  ))}
+                </details>
+              ))}
+            </div>
+            {write &&
+              opened.versions.map((v: any, i: number) => (
+                <p className="fr-row" key={i}>
+                  V{i + 1} · {stamp(v.time)} · {v.data.author} · {v.template}
+                  {tool('下载此版', () => batch([opened], i))}
+                  {write && tool('恢复为新草稿', () => open(v.data))}
                 </p>
               ))}
-            </details>
+            {write && (
+              <details open>
+                <summary>操作记录</summary>
+                {[...opened.logs].reverse().map((x: any, i: number) => (
+                  <p key={i}>
+                    {stamp(x.time)} · {x.name} · {x.action} {x.note}{' '}
+                    {x.fields?.length > 0 &&
+                      ' · 变更项 ' + x.fields.map((k: string) => fieldTitles.get(k) || k).join('、')}
+                  </p>
+                ))}
+              </details>
+            )}
           </div>
         )}
       </section>

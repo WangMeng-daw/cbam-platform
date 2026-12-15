@@ -163,11 +163,12 @@ try {
   await call(bob, '导出', { id, rev: 2, version: 0 }, true);
   await call(carol, '暂存', { id, rev: 2, data: b }, true);
   await call(alice, '删除', { id, rev: 2 }, true);
-  await call(carol, '驳回', { id, rev: 2, reason: '核对工艺' });
+  await call(carol, '驳回', { id, rev: 2, reason: '核对工艺' }, true);
+  await call(admin, '驳回', { id, rev: 2, reason: '核对工艺' });
   const returned = await call(alice, '提交', { id, rev: 3, data: a });
   assert.equal(returned.versions.length, 2);
   assert.equal(returned.reason, '核对工艺');
-  await call(carol, '归档', { id, rev: 4 });
+  await call(admin, '归档', { id, rev: 4 });
   await call(alice, '暂存', { id, rev: 5, data: a }, true);
   await call(admin, '删除', { id, rev: 5 });
   const t = performance.now();
@@ -177,23 +178,27 @@ try {
   if (process.env.TEST_USERS === '100') {
     const actors = [];
     for (let i = 0; i < 100; i += 4) {
-      const group = await Promise.all(Array.from({length: 4}, async (_, j) => {
-        const name = 'Demo' + (i+j);
-        await call(admin, 'create', {name, role:'operator', org:'test'+(i+j), password:pw});
-        return login(name);
-      }));
+      const group = await Promise.all(
+        Array.from({ length: 4 }, async (_, j) => {
+          const name = 'Demo' + (i + j);
+          await call(admin, 'create', { name, role: 'operator', org: 'test' + (i + j), password: pw });
+          return login(name);
+        }),
+      );
       actors.push(...group);
     }
     const started = performance.now();
-    await Promise.all(actors.map(async (cookie,i) => {
-      const report = {...save,id:id+'-team-'+i};
-      await call(cookie,'暂存',report);
-      await call(cookie,'提交',{...report,rev:1});
-      const list = await call(cookie,'list');
-      assert.equal(list.length,1);
-      assert.equal(list[0].id,report.id);
-    }));
-    console.log('100 separate sessions save + submit + read ms', Math.round(performance.now()-started));
+    await Promise.all(
+      actors.map(async (cookie, i) => {
+        const report = { ...save, id: id + '-team-' + i };
+        await call(cookie, '暂存', report);
+        await call(cookie, '提交', { ...report, rev: 1 });
+        const list = await call(cookie, 'list');
+        assert.equal(list.length, 1);
+        assert.equal(list[0].id, report.id);
+      }),
+    );
+    console.log('100 separate sessions save + submit + read ms', Math.round(performance.now() - started));
   }
   console.log('PASS forms, validation, lifecycle, DOCX, annex isolation, team permissions and history');
 } finally {

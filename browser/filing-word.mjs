@@ -42,12 +42,15 @@ const table = (rows) =>
   '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3450"/><w:gridCol w:w="6000"/></w:tblGrid>' +
   rows.map(([label, value]) => '<w:tr>' + cell(label, true) + cell(value, false) + '</w:tr>').join('') +
   '</w:tbl>';
-function printField(f, v) {
+function printField(f, v, row, d) {
   if (v == null || v === '') return '无';
   if (Array.isArray(v)) return v.join('、');
   if (f.kind === 'pct') return v + ' %';
   if (f.kind !== 'num') return v;
-  const unit = f.hint;
+  const unit =
+    f.key === 'output'
+      ? d.goods?.[0]?.unit || ''
+      : f.hint.replace('功能单位', row.unit || '功能单位').replace('活动单位', row.unit || '活动单位');
   const n = f.label.includes('因子') ? rounded(v, 3) : unit.startsWith('tCO₂') ? rounded(v) : v;
   return n + (unit && !unit.includes('合计') ? ' ' + unit : '');
 }
@@ -57,8 +60,8 @@ export function word(version, annex = -1) {
   const docTitle = isAnnex
     ? '1.1.1 进口电力申报人专用附录'
     : d.type === '完整报告'
-      ? '1.1 运营商完整排放报告'
-      : '1.2 运营商简明排放报告';
+      ? '1.1 ' + (version.title || '运营商完整排放报告')
+      : '1.2 ' + (version.title || '运营商简明排放报告');
   let body =
     p('CBAM    /    ' + d.period + '    ·    ' + version.template, 19, true, '557957') +
     p(docTitle, 34, true, '184B3A', 0);
@@ -77,7 +80,7 @@ export function word(version, annex = -1) {
       if (!list.length) body += p(b.title, 21, true, '285A48', 2) + p('无');
       list.forEach((row, i) => {
         body += p(b.title + (list.length > 1 ? ' · ' + (i + 1) : ''), 21, true, '285A48', 2);
-        const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key])]);
+        const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key], row, d)]);
         if (b.key === 'goods' && d.type === '完整报告' && ['氢气', '电力', '其他'].includes(d.industry))
           fields.push(['行业参数', '不适用']);
         body += table(fields);

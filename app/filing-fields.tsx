@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { pathOf, routes, logic, productValue, sum, rounded } from '../lib/filing.mjs';
+import { rankShares, pathOf, routes, logic, productValue, sum, rounded } from '../lib/filing.mjs';
 import countries from '../lib/country-codes.json';
 import { countryOptions } from '../lib/country-options.mjs';
 const countryList = countryOptions(countries.records).slice(1);
@@ -11,6 +11,29 @@ const examples: any = {
   lat: '23.1',
   lon: '113.3',
   memo: '填写具体情况或依据',
+};
+const textExamples: Record<string, string> = {
+  operator: '示例铝业有限公司',
+  registration: '统一社会信用代码或经营活动注册号',
+  facility: '一号铝加工厂',
+  registry: 'CBAM 登记系统中的设施编号',
+  locode: 'CNCAN',
+  name: '天然气、铝型材等对应名称',
+  process: '挤压',
+  route: '铝加工',
+  supplier: '供电企业全称',
+  heatSite: '热力供应厂及设施代码',
+  gasSite: '设施名称及废煤气进出口方向',
+  recipient: '接收设施及识别码',
+  recipientContact: '接收方电话或邮箱',
+  powerSite: '电厂全称及设施编号',
+  freeMethod: '适用基准值 × 当年因子',
+  reducer: '焦炭',
+  addendum: '已按申报人分别提交',
+  gases: 'CO₂',
+  author: '填报人姓名',
+  unit: 't',
+  contact: '邮箱或电话',
 };
 function Entry({ field: f, row, id, error, change, d, config }: any) {
   const list = useId(),
@@ -71,7 +94,7 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
             {...attrs}
             list={options ? list : undefined}
             inputMode={['num', 'pct', 'months', 'lat', 'lon', 'year'].includes(kind) ? 'decimal' : 'text'}
-            placeholder={examples[kind] || '请输入' + f.label}
+            placeholder={textExamples[f.key] || examples[kind] || '请输入' + f.label}
           />
           {options && (
             <datalist id={list}>
@@ -87,7 +110,21 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
       {error ? (
         <small className="fr-error">{error.message}</small>
       ) : (
-        typeof f.hint === 'string' && f.hint && <small>{f.hint}</small>
+        <small>
+          {typeof f.hint === 'string' && f.hint
+            ? f.hint
+            : Array.isArray(kind)
+              ? '按本报告期实际情况选择'
+              : kind === 'checks'
+                ? '可多选，勾选所有适用项'
+                : kind === 'num'
+                  ? '填写非负数，如 100'
+                  : kind === 'memo'
+                    ? '填写依据或计算过程'
+                    : textExamples[f.key]
+                      ? '例如 ' + textExamples[f.key]
+                      : '按原始记录填写'}
+        </small>
       )}
     </div>
   );
@@ -179,16 +216,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                     const total = Number(sum(d.goods, 'amount'));
                     if (!total) return;
                     patch({
-                      topGoods: d.goods
-                        .slice()
-                        .sort((a: any, z: any) => +z.amount - +a.amount)
-                        .slice(0, 5)
-                        .map(({ cn, name, process, amount }: any) => ({
-                          cn,
-                          name,
-                          process,
-                          share: Math.floor((+amount / total) * 100000) / 1000,
-                        })),
+                      topGoods: rankShares(d.goods),
                     });
                   }}
                   disabled={!Number(sum(d.goods, 'amount'))}

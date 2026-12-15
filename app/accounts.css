@@ -1,0 +1,149 @@
+.ac-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.ac-columns > .ws-card + .ws-card {
+  margin: 0;
+}
+.ac form:not(.fr-row) {
+  display: grid;
+  gap: 15px;
+  max-width: 520px;
+  margin: 18px 0;
+  align-items: start;
+}
+.ac form.ac-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  max-width: none;
+}
+.ac label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: #3d5343;
+  min-width: 0;
+}
+.ac input,
+.ac select {
+  min-width: 0;
+  width: 100%;
+}
+.ac .fr-row input {
+  width: auto;
+}
+.ac-role {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 17px 0;
+  border-bottom: 1px solid #e4ecde;
+  color: #566955;
+}
+.ac-role svg {
+  flex-shrink: 0;
+  color: #688e31;
+}
+.ac-role strong {
+  color: #273e2b;
+  font-size: 15px;
+}
+.ac-tabs,
+.ac-switch {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 15px 0;
+}
+.ac-tabs {
+  border-bottom: 1px solid #dce4d8;
+  margin-top: 0;
+}
+.ac-tabs button {
+  padding: 10px 8px;
+  border-bottom: 2px solid transparent;
+}
+.ac-tabs [aria-current] {
+  color: #527627;
+  border-color: #719b35;
+  font-weight: 700;
+}
+.ac .ws-table td:last-child {
+  min-width: 140px;
+}
+.ac .ws-table td {
+  overflow-wrap: anywhere;
+}
+.ac-switch label {
+  min-width: min(270px, 100%);
+}
+.ws-shell:lang(zh) p,
+.fr p {
+  text-indent: 2em;
+}
+.ws-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #476a25;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fr-review dt {
+  font-weight: 600;
+}
+.fr-review dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fr-review dl {
+  display: grid;
+  grid-template-columns: minmax(120px, 35%) minmax(0, 1fr);
+  gap: 9px 14px;
+  padding: 15px;
+  background: #f7f9f5;
+}
+@media (max-width: 760px) {
+  .ac-columns {
+    grid-template-columns: 1fr;
+  }
+  .ws-account {
+    max-width: 100px;
+  }
+  .ac .ws-card {
+    padding: 16px;
+  }
+  .fr-review dl {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ws-topbar .ws-account,
+.ws-topbar .text-button {
+  color: #203e0f;
+  font-weight: 600;
+}
+.ac form.ac-fields > .fr-row {
+  padding-top: 24px;
+}
+@media (max-width: 760px) {
+  .ac form.ac-fields > .fr-row {
+    padding-top: 0;
+  }
+}
+.fr-review summary {
+  font-weight: 600;
+  color: #43682a;
+}
+.fr-review details {
+  border-top: 1px solid #e4eade;
+}
+.fr .fr-hint {
+  margin: 0 0 8px;
+  font-size: 13px;
+}

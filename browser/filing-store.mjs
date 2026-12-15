@@ -1,3 +1,4 @@
+import {session,deviceReport} from './device-accounts.mjs';
 import { transition } from '../lib/filing-actions.mjs';
 export const shared = () => !!document.querySelector('meta[name="cbam-team"]');
 const request = (q) =>
@@ -42,6 +43,7 @@ export async function filingApi(action, body = {}, config = {}) {
     if (!response.ok) throw Error(obj.error || '服务暂时不可用');
     return obj;
   }
+  if (session()) return action==='session'?session():deviceReport(action,body,config);
   if (action === 'session') return local;
   const { db, key } = await connect();
   const unpack = async (r) =>

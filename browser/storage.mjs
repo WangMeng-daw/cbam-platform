@@ -1,5 +1,6 @@
 import {clone} from '../lib/clone.mjs';
 const KEY='cbam-local-records-v1';
+/** @param {() => Pick<Storage, "getItem" | "setItem">} [storageProvider] */
 export function createRecordStore(storageProvider=()=>localStorage){
  function read(){
   let raw;try{raw=storageProvider().getItem(KEY);}catch{throw Error('浏览器无法读取本地记录 / Local storage unavailable');}
