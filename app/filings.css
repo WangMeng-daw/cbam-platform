@@ -8,6 +8,71 @@
   color: #304434;
   scroll-margin-top: 90px;
 }
+.fr-ai {
+  scroll-margin-top: 95px;
+  background: #f7faf6;
+  border: 1px solid #d9e5d3;
+  border-radius: 10px;
+  margin: 18px 0;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.fr-ai > .fr-row {
+  color: #2c6045;
+}
+.fr-ai details,
+.fr-ai-result,
+.fr-deltas {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #dce7d7;
+}
+.fr-ai summary {
+  cursor: pointer;
+  color: #355938;
+  font-weight: 600;
+  list-style-position: inside;
+}
+.fr-ai .fr-ai-info {
+  flex: 1 1 250px;
+}
+@media (max-width: 700px) {
+  .fr-ai .fr-connect > * {
+    width: 100%;
+  }
+}
+.fr-ai pre {
+  white-space: pre-wrap;
+  max-height: 230px;
+  background: white;
+  padding: 12px;
+  font-size: 12px;
+  overflow: auto;
+}
+.fr-ai .fr-field {
+  min-width: 0;
+  max-width: 100%;
+}
+.fr-ai .fr-connect {
+  align-items: center;
+  margin: 12px 0;
+}
+.fr-ai textarea {
+  resize: vertical;
+  margin-bottom: 10px;
+}
+.fr-ai .fr-field input {
+  width: 100%;
+}
+.fr-ai .fr-issue {
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.fr-deltas {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .fr .ws-card + .ws-card {
   margin-top: 16px;
 }

@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
+import { facts } from '../lib/filing-review.mjs';
 import { layout, project, rounded, titleOf } from '../lib/filing.mjs';
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const esc = (s) =>
@@ -67,6 +68,8 @@ export function word(version, annex = -1) {
     p(docTitle, 34, true, '184B3A', 0);
   if (d.demo) body += p('演示数据 · 仅供试填', 22, true, 'AD512C');
   body += p(d.operator + '    /    ' + d.facility + '    ·    ' + version.time.slice(0, 10));
+  if (!isAnnex && d.reviewSummary)
+    body += p('核算摘要', 26, true, '226149', 1) + p(facts(d)) + p(d.reviewSummary);
   if (isAnnex)
     body += table([
       ['设施识别码', d.registry],

@@ -21,6 +21,8 @@ import { companyReport } from '../lib/profile-data.mjs';
 import { filingApi, shared } from '../browser/filing-store.mjs';
 import { bundle } from '../browser/filing-word.mjs';
 import { FilingFields } from './filing-fields';
+import { FilingReview } from './filing-review';
+import { facts } from '../lib/filing-review.mjs';
 import './filings.css';
 
 const uid = () =>
@@ -110,6 +112,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
   const chosen = visible.filter((r) => selected.includes(r.id) && r.status !== '暂存' && r.versions.length);
   const opened = rows.find((r) => r.id === history);
   const fieldTitles = new Map<string, string>();
+  fieldTitles.set('reviewSummary', '核算摘要');
   if (opened)
     for (const step of layout(opened.data))
       for (const section of step.sections) {
@@ -124,7 +127,8 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
       if (id) el?.focus({ preventScroll: true });
     });
   }
-  function open(data: any, r?: any) {
+  function open(data: any, r?: any, previewReview = false) {
+    if (!r && data.reviewSummary) data = { ...data, reviewSummary: undefined };
     if (!r && session() && !data.demo) {
       const facility = profiles.companies.length === 1 ? identity(companyReport(profiles.companies[0])) : {};
       data = { ...data, ...Object.fromEntries(Object.entries(facility).filter(([k, v]) => !!v && !data[k])) };
@@ -133,12 +137,12 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
     }
     setItem(r || { id: uid(), rev: 0, data, status: '暂存' });
     changed(!r);
-    check(false);
+    check(previewReview);
     rename('');
     show('');
     error('');
     tell('');
-    go(0);
+    go(previewReview ? layout(data).length : 0, previewReview ? 'review-assistant' : '');
   }
   function back() {
     if (dirty && !confirm('当前修改未暂存，确定离开？')) return;
@@ -148,7 +152,8 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
     tell('');
     void run(refresh);
   }
-  function edit(data: any) {
+  function edit(data: any, summaryOnly = false) {
+    if (!summaryOnly && d.reviewSummary) data = { ...data, reviewSummary: undefined };
     if (data.type !== d.type || data.industry !== d.industry) {
       if (!confirm('将切换填报模板，未适用的字段会清除。确定切换？')) return;
       if (data.industry !== d.industry) {
@@ -162,7 +167,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
     }
     setItem({ ...item, data });
     changed(true);
-    tell('');
+    tell(!summaryOnly && d.reviewSummary ? '填报数据有变化，已移除旧摘要，请在校验与导出中重新确认。' : '');
     error('');
   }
   async function act(r: any, action: string, extra: any = {}) {
@@ -417,6 +422,13 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                   <CheckCircle2 size={16} /> 必填及一致性检查通过，可生成报告。
                 </div>
               )}
+              <FilingReview
+                data={d}
+                versions={item.versions}
+                issues={issues}
+                go={go}
+                apply={(text: string) => edit({ ...d, reviewSummary: text }, true)}
+              />
               {[false, true].map((warn) => (
                 <section key={String(warn)} className="fr-section">
                   <h3>
@@ -570,6 +582,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
               {result?.products?.length ? '从实际值核算带入' : '带入当前核算资料'}
             </button>
             {tool('试填铝制品示例', () => open(example()))}
+            {tool('体验智能复核', () => open(example(), undefined, true))}
             <label className="button secondary ws-upload">
               导入 ERP 数据
               <input
@@ -742,6 +755,15 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
               {tool('关闭', () => show(''))}
             </div>
             <div className="fr-review">
+              {opened.data.reviewSummary && (
+                <div className="fr-banner">
+                  <strong>核算摘要</strong>
+                  <p>
+                    {facts(opened.data)}
+                    {opened.data.reviewSummary}
+                  </p>
+                </div>
+              )}
               {layout(opened.data).map((step: any) => (
                 <details key={step.title} open={!write}>
                   <summary>{step.title}</summary>
@@ -768,6 +790,12 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
               opened.versions.map((v: any, i: number) => (
                 <p className="fr-row" key={i}>
                   V{i + 1} · {stamp(v.time)} · {v.data.author} · {v.template}
+                  {v.data.reviewSummary && (
+                    <small>
+                      核算摘要　{facts(v.data)}
+                      {v.data.reviewSummary}
+                    </small>
+                  )}
                   {tool('下载此版', () => batch([opened], i))}
                   {write && tool('恢复为新草稿', () => open(v.data))}
                 </p>
