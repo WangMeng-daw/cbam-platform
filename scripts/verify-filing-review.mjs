@@ -2,7 +2,7 @@ import { validate, reserve } from '../review-service/guard.mjs';
 import assert from 'node:assert/strict';
 import { unzipSync, strFromU8 } from 'fflate';
 import { example, inspect, summaryOf, importFiling, fresh, routes, types } from '../lib/filing.mjs';
-import { reviewPacket, requestReview, parseReview, facts, endpoint } from '../lib/filing-review.mjs';
+import { reviewPacket, requestReview, parseReview, facts, endpoint, localSummary } from '../lib/filing-review.mjs';
 import { transition } from '../lib/filing-actions.mjs';
 import { bundle, word } from '../browser/filing-word.mjs';
 import config from '../lib/config.json' with { type: 'json' };
@@ -85,6 +85,14 @@ try {
 }
 const xml = (bytes) => strFromU8(unzipSync(bytes)['word/document.xml']);
 const versions = [];
+assert.match(localSummary(d), /计算法/);
+assert.match(localSummary(summaryOf(d)), /免费分配额/);
+assert(!localSummary(summaryOf(d)).includes('计算法'));
+assert(
+  xml(word({ data: { ...d, reviewSummary: localSummary(d) }, time: new Date().toISOString() })).includes(
+    localSummary(d),
+  ),
+);
 for (const data of [d, summaryOf(d)]) {
   const req = { action: '生成', id: 'review-0001', rev: 0, data };
   const user = { role: 'local', name: 'test' };

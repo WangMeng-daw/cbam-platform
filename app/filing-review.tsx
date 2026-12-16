@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { facts, requestReview, reviewPacket } from '../lib/filing-review.mjs';
+import { facts, localSummary, requestReview, reviewPacket } from '../lib/filing-review.mjs';
 
 export function FilingReview({ data, versions, issues, go, apply }: any) {
   const previous = versions?.[versions.length - 1]?.data;
@@ -11,6 +11,7 @@ export function FilingReview({ data, versions, issues, go, apply }: any) {
   const [draft, change] = useState(data.reviewSummary || '');
   const active = useRef<AbortController | null>(null);
   const valid = !issues.some((x: any) => !x.warn);
+  const proposal = result?.summary || (valid && result ? localSummary(data) : '');
   function cancel() {
     active.current?.abort();
     active.current = null;
@@ -134,11 +135,13 @@ export function FilingReview({ data, versions, issues, go, apply }: any) {
             <p>本次未返回可定位的建议，请继续核对本地校验清单。</p>
           )}
           {result.comparison && <p>上版变化　{result.comparison}</p>}
-          {result.summary ? (
+          {proposal ? (
             <>
-              <p>说明草稿　{result.summary}</p>
+              <p>
+                {result.summary ? '模型草稿' : '本机草稿（按填报字段生成）'}　{proposal}
+              </p>
               {valid && (
-                <button className="fr-link" onClick={() => change(result.summary)}>
+                <button className="fr-link" onClick={() => change(proposal)}>
                   填入下方草稿
                 </button>
               )}
