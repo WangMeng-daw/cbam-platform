@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { facts } from '../lib/filing-review.mjs';
-import { layout, project, rounded, titleOf } from '../lib/filing.mjs';
+import { coefficient, layout, project, rounded, titleOf } from '../lib/filing.mjs';
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const esc = (s) =>
   String(s)
@@ -43,8 +43,44 @@ const table = (rows) =>
   '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3450"/><w:gridCol w:w="6000"/></w:tblGrid>' +
   rows.map(([label, value]) => '<w:tr>' + cell(label, true) + cell(value, false) + '</w:tr>').join('') +
   '</w:tbl>';
-function printField(f, v, row, d) {
+// Use a repeating heading row for the tabular schedules. Variable, long records
+// (products and source calculations) retain the two-column form to avoid clipping.
+function schedule(columns, rows) {
+  const width = Math.floor(9450 / columns.length);
+  const column = '<w:gridCol w:w="' + width + '"/>';
+  const draw = (values, header) =>
+    '<w:tr><w:trPr><w:cantSplit/>' +
+    (header ? '<w:tblHeader/>' : '') +
+    '</w:trPr>' +
+    values
+      .map(
+        (value) =>
+          '<w:tc><w:tcPr><w:tcW w:w="' +
+          width +
+          '" w:type="dxa"/>' +
+          (header ? '<w:shd w:fill="EBF2E8"/>' : '') +
+          '</w:tcPr>' +
+          p(value, 19, header) +
+          '</w:tc>',
+      )
+      .join('') +
+    '</w:tr>';
+  return (
+    table([]).split('<w:tblGrid>')[0] +
+    '<w:tblGrid>' +
+    column.repeat(columns.length) +
+    '</w:tblGrid>' +
+    draw(
+      columns.map((c) => c.label),
+      true,
+    ) +
+    rows.map((r) => draw(r, false)).join('') +
+    '</w:tbl>'
+  );
+}
+function printField(f, v, row, d, current) {
   if (v == null || v === '') return '无';
+  if (current && f.key === 'imported') return v === '是' ? '适用' : '不适用';
   if (Array.isArray(v)) return v.join('、');
   if (f.kind === 'pct') return v + ' %';
   if (f.kind !== 'num') return v;
@@ -52,12 +88,20 @@ function printField(f, v, row, d) {
     f.key === 'output'
       ? d.goods?.[0]?.unit || ''
       : f.hint.replace('功能单位', row.unit || '功能单位').replace('活动单位', row.unit || '活动单位');
-  const n = f.label.includes('因子') ? rounded(v, 3) : unit.startsWith('tCO₂') ? rounded(v) : v;
+  const n =
+    current && f.key === 'factor' && f.label === '核算系数'
+      ? coefficient(v)
+      : f.label.includes('因子')
+        ? rounded(v, 3)
+        : unit.startsWith('tCO₂')
+          ? rounded(v)
+          : v;
   return n + (unit && !unit.includes('合计') ? ' ' + unit : '');
 }
 export function word(version, annex = -1) {
   const d = project(version.data, false),
-    isAnnex = annex >= 0;
+    isAnnex = annex >= 0,
+    current = version.layoutVersion === 2;
   const docTitle = isAnnex
     ? '1.1.1 进口电力申报人专用附录'
     : d.type === '完整报告'
@@ -68,8 +112,20 @@ export function word(version, annex = -1) {
     p(docTitle, 34, true, '184B3A', 0);
   if (d.demo) body += p('演示数据 · 仅供试填', 22, true, 'AD512C');
   body += p(d.operator + '    /    ' + d.facility + '    ·    ' + version.time.slice(0, 10));
-  if (!isAnnex && d.reviewSummary)
-    body += p('核算摘要', 26, true, '226149', 1) + p(facts(d)) + p(d.reviewSummary);
+  if (current && !isAnnex)
+    body += p(
+      '版本 V' +
+        version.number +
+        '    填报人 ' +
+        d.author +
+        '    生成时间 ' +
+        version.time.slice(0, 19).replace('T', ' ') +
+        ' UTC',
+      18,
+      false,
+      '557957',
+    );
+  if (!isAnnex && d.reviewSummary) body += p('核算摘要', 26, true, '226149', 1) + p(facts(d)) + p(d.reviewSummary);
   if (isAnnex)
     body += table([
       ['设施识别码', d.registry],
@@ -80,10 +136,38 @@ export function word(version, annex = -1) {
     body += p(step.title, 26, true, '226149', 1);
     for (const b of step.sections) {
       const list = b.key ? (isAnnex ? [d.annexes[annex]] : d[b.key]) : [d];
+      if (
+        current &&
+        list.length &&
+        [
+          'processes',
+          'topGoods',
+          'fuels',
+          'materials',
+          'largest',
+          'supply',
+          'electricFactors',
+          'buy',
+          'electricityByProcess',
+          'defaults',
+          'balance',
+        ].includes(b.key)
+      ) {
+        const columns = b.fields(list[0]);
+        body +=
+          p(b.title, 21, true, '285A48', 2) +
+          schedule(
+            columns,
+            list.map((row) => columns.map((f) => printField(f, row[f.key], row, d, true))),
+          );
+        continue;
+      }
       if (!list.length) body += p(b.title, 21, true, '285A48', 2) + p('无');
       list.forEach((row, i) => {
         body += p(b.title + (list.length > 1 ? ' · ' + (i + 1) : ''), 21, true, '285A48', 2);
-        const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key], row, d)]);
+        const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key], row, d, current)]);
+        if (current && b.fields(row)[0]?.key === 'continuous' && d.continuous === '否')
+          fields.push(['适用温室气体及最大排放源', '无']);
         if (b.key === 'goods' && d.type === '完整报告' && ['氢气', '电力', '其他'].includes(d.industry))
           fields.push(['行业参数', '不适用']);
         body += table(fields);

@@ -8,6 +8,23 @@
   color: #304434;
   scroll-margin-top: 90px;
 }
+.fr .fr-official,
+.fr .fr-terms {
+  margin: 12px 0;
+  font-size: 13px;
+}
+.fr .fr-terms dt {
+  font-weight: 600;
+}
+.fr .fr-terms dd {
+  margin: 0 0 8px;
+}
+.fr .fr-notice {
+  color: #935912;
+}
+.fr .fr-row {
+  overflow-wrap: anywhere;
+}
 .fr-ai {
   scroll-margin-top: 95px;
   background: #f7faf6;

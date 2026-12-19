@@ -1,5 +1,15 @@
 import { useId } from 'react';
-import { rankShares, pathOf, routes, logic, productValue, sum, rounded } from '../lib/filing.mjs';
+import {
+  matchDefault,
+  project,
+  rankShares,
+  pathOf,
+  routes,
+  logic,
+  productValue,
+  sum,
+  rounded,
+} from '../lib/filing.mjs';
 import countries from '../lib/country-codes.json';
 import { countryOptions } from '../lib/country-options.mjs';
 const countryList = countryOptions(countries.records).slice(1);
@@ -10,7 +20,12 @@ const examples: any = {
   num: '0',
   lat: '23.1',
   lon: '113.3',
-  memo: '填写具体情况或依据',
+  memo: '按实际情况说明适用范围和依据',
+  locode: 'CNCAN',
+  address: '18 Lake Road, Guangzhou, China',
+  months: '6',
+  eori: 'DE123456789',
+  country: 'China',
 };
 const textExamples: Record<string, string> = {
   operator: '示例铝业有限公司',
@@ -22,6 +37,13 @@ const textExamples: Record<string, string> = {
   process: '挤压',
   route: '铝加工',
   supplier: '供电企业全称',
+  proof: '供应商证明及燃料台账',
+  nonGoods: '包装材料，产量 50 t',
+  noOther: '无',
+  detail: '低位热值、排放因子及氧化率来自燃料台账',
+  details: '按不同来源的实际投入量加权',
+  components: '按工艺分列各组分及对应排放量',
+  gaps: '计量中断期间按同期平均用量估算',
   heatSite: '热力供应厂及设施代码',
   gasSite: '设施名称及废煤气进出口方向',
   recipient: '接收设施及识别码',
@@ -40,9 +62,31 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
     v = row[f.key] ?? '',
     kind = f.kind;
   const value = (x: any) => change(f.key, x);
+  const sample =
+    f.key === 'imported'
+      ? '不适用'
+      : kind === 'checks'
+        ? f.hint[0]
+        : Array.isArray(kind)
+          ? kind[0]
+          : f.key === 'unit' && id.startsWith('sources-')
+            ? 'TJ'
+            : f.key === 'unit' && d.industry === '电力'
+              ? 'MWh'
+              : f.key === 'name' && f.hint === '如公共电网'
+                ? '公共电网'
+                : f.key === 'formula'
+                  ? '天然气用量 2 TJ × 56.100 tCO₂e/TJ = 112.20000 tCO₂e'
+                  : f.key === 'evidence'
+                    ? '已向核查方提供购电协议及输电记录'
+                    : kind === 'pct'
+                      ? '25'
+                      : kind === 'num'
+                        ? '100'
+                        : textExamples[f.key] || examples[kind] || f.label;
   const options =
     kind === 'cn'
-      ? config.products.map((p: any) => [p.cn, p.name])
+      ? (config.productOptions || config.products).map((p: any) => [p.cn, p.name])
       : kind === 'country'
         ? countryList.map((p: any) => [p.label.split(' · ').slice(1).join(' · '), p.value + ' ' + p.searchText])
         : kind === 'route'
@@ -55,7 +99,8 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
   const attrs = {
     id,
     'aria-label': f.label,
-    'aria-invalid': !!error,
+    'aria-invalid': !!error && !error.warn,
+    'aria-describedby': id + '-tip',
     value: v,
     onChange: (e: any) => value(['locode', 'eori'].includes(kind) ? e.target.value.toUpperCase() : e.target.value),
   };
@@ -83,18 +128,20 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         <select {...attrs}>
           <option value="">请选择</option>
           {kind.map((x) => (
-            <option key={x}>{x}</option>
+            <option key={x} value={x}>
+              {f.key === 'imported' ? (x === '是' ? '适用' : '不适用') : x}
+            </option>
           ))}
         </select>
       ) : kind === 'memo' ? (
-        <textarea {...attrs} rows={3} placeholder={examples[kind]} />
+        <textarea {...attrs} rows={3} placeholder={sample} />
       ) : (
         <>
           <input
             {...attrs}
             list={options ? list : undefined}
             inputMode={['num', 'pct', 'months', 'lat', 'lon', 'year'].includes(kind) ? 'decimal' : 'text'}
-            placeholder={textExamples[f.key] || examples[kind] || '请输入' + f.label}
+            placeholder={'例如 ' + sample}
           />
           {options && (
             <datalist id={list}>
@@ -107,25 +154,26 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
           )}
         </>
       )}
-      {error ? (
-        <small className="fr-error">{error.message}</small>
-      ) : (
-        <small>
-          {typeof f.hint === 'string' && f.hint
-            ? f.hint
-            : Array.isArray(kind)
-              ? '按本报告期实际情况选择'
-              : kind === 'checks'
-                ? '可多选，勾选所有适用项'
-                : kind === 'num'
-                  ? '填写非负数，如 100'
-                  : kind === 'memo'
-                    ? '填写依据或计算过程'
-                    : textExamples[f.key]
-                      ? '例如 ' + textExamples[f.key]
-                      : '按原始记录填写'}
+      {error && (
+        <small className={error.warn ? 'fr-notice' : 'fr-error'}>
+          {error.warn ? '建议核实 · ' : ''}
+          {error.message}
         </small>
       )}
+      <small id={id + '-tip'}>
+        {typeof f.hint === 'string' && f.hint
+          ? f.hint
+          : Array.isArray(kind)
+            ? '按本报告期实际情况选择'
+            : kind === 'checks'
+              ? '可多选，勾选所有适用项'
+              : kind === 'num'
+                ? '填写非负数，如 100'
+                : kind === 'memo'
+                  ? '填写依据或计算过程'
+                  : '按原始记录填写'}
+        {!['num', 'memo'].includes(kind) && !String(f.hint || '').includes(sample) && <>　例：{sample}</>}
+      </small>
     </div>
   );
 }
@@ -143,13 +191,17 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
       if (country) fields.country = country.name;
     }
     if (b.key === 'defaults' && ['cn', 'country'].includes(key)) {
-      const ref = config.defaults.find(
-        (r: any) => r.cn === fields.cn && r.country === fields.country && +r.year === +d.period,
-      );
+      const ref = matchDefault(config, fields.cn, fields.country, d.period);
+      const old = matchDefault(config, row.cn, row.country, d.period);
       if (ref) fields.value = ref.value;
+      else if (old && +row.value === +old.value) fields.value = '';
     }
     if (!b.key) {
-      set(fields);
+      set(
+        ['否', '不适用'].includes(value) && Array.isArray(b.fields(row).find((f: any) => f.key === key)?.kind)
+          ? project(fields)
+          : fields,
+      );
       return;
     }
     const next: any = { [b.key]: d[b.key].map((r: any, j: number) => (j === i ? fields : r)) };
@@ -157,7 +209,11 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
       for (const k of ['goods', 'topGoods', 'buy', 'own', 'sources', 'balance', 'electricityByProcess'])
         if (d[k]) next[k] = d[k].map((r: any) => (r.process === row.process ? { ...r, process: value } : r));
     }
-    patch(next);
+    if (['annex', 'composition', 'method'].includes(key)) set(project({ ...d, ...next }));
+    else {
+      if (key === 'realShare' && !(+value > 0)) delete fields.verified;
+      patch(next);
+    }
   }
   function add(b: any) {
     const first = d.processes?.length === 1 ? d.processes[0].process : '';
@@ -275,7 +331,8 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                 <div className="fr-grid">
                   {b.fields(row).map((f: any) => {
                     const id = pathOf(b, i, f.key),
-                      error = issues.find((x: any) => !x.warn && x.id === id);
+                      error =
+                        issues.find((x: any) => !x.warn && x.id === id) || issues.find((x: any) => x.id === id);
                     return (
                       <Entry
                         key={id}

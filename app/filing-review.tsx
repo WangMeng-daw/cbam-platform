@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { facts, localSummary, requestReview, reviewPacket } from '../lib/filing-review.mjs';
 
-export function FilingReview({ data, versions, issues, go, apply }: any) {
+export function FilingReview({ data, versions, issues, go, apply, onReview }: any) {
   const previous = versions?.[versions.length - 1]?.data;
   const packet = useMemo(() => reviewPacket(data, issues, previous), [data, issues, previous]);
   const [result, show] = useState<any>(null),
@@ -47,6 +47,8 @@ export function FilingReview({ data, versions, issues, go, apply }: any) {
     show(null);
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
+      await onReview();
+      if (controller.signal.aborted) return;
       const response = await requestReview(packet, controller.signal);
       if (active.current === controller) show(response);
     } catch (e: any) {

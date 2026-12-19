@@ -15,6 +15,8 @@ import {
   types,
   titleOf,
   summaryOf,
+  linkedSummary,
+  matchDefault,
   template,
 } from '../lib/filing.mjs';
 import { companyReport } from '../lib/profile-data.mjs';
@@ -25,6 +27,27 @@ import { FilingReview } from './filing-review';
 import { facts } from '../lib/filing-review.mjs';
 import './filings.css';
 
+function OfficialTemplates() {
+  return (
+    <div className="fr-row fr-official">
+      <strong>欧委会官方资料</strong>
+      <a
+        href="https://taxation-customs.ec.europa.eu/document/download/9f3561bf-1ce5-4e76-83be-f6c1e739e1db_en?filename=CBAM+operator+emissions+report+template+-+V1.0+-+18.12.2026.xlsx"
+        target="_blank"
+        rel="noreferrer"
+      >
+        Excel 报告模板 ↗
+      </a>
+      <a
+        href="https://taxation-customs.ec.europa.eu/carbon-border-adjustment-mechanism/cbam-legislation-and-guidance_en#templates"
+        target="_blank"
+        rel="noreferrer"
+      >
+        模板及填写手册 ↗
+      </a>
+    </div>
+  );
+}
 const uid = () =>
   crypto.randomUUID?.() ||
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
@@ -112,6 +135,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
   const chosen = visible.filter((r) => selected.includes(r.id) && r.status !== '暂存' && r.versions.length);
   const opened = rows.find((r) => r.id === history);
   const fieldTitles = new Map<string, string>();
+  fieldTitles.set('syncSource', '同步来源');
   fieldTitles.set('reviewSummary', '核算摘要');
   if (opened)
     for (const step of layout(opened.data))
@@ -129,7 +153,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
   }
   function open(data: any, r?: any, previewReview = false) {
     if (!r && data.reviewSummary) data = { ...data, reviewSummary: undefined };
-    if (!r && session() && !data.demo) {
+    if (!r && session() && !data.demo && !data.syncSource) {
       const facility = profiles.companies.length === 1 ? identity(companyReport(profiles.companies[0])) : {};
       data = { ...data, ...Object.fromEntries(Object.entries(facility).filter(([k, v]) => !!v && !data[k])) };
       data.author = user.name;
@@ -138,7 +162,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
     setItem(r || { id: uid(), rev: 0, data, status: '暂存' });
     changed(!r);
     check(previewReview);
-    rename('');
+    rename(r?.filename || '');
     show('');
     error('');
     tell('');
@@ -153,8 +177,15 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
     void run(refresh);
   }
   function edit(data: any, summaryOnly = false) {
+    if (data.syncSource && data.industry !== d.industry) {
+      // Keep the baseline until the operator explicitly switches to independent entry.
+      if (data.industry !== data.syncSource.industry) {
+        error('请先改为独立填报，再切换行业。');
+        return;
+      }
+    }
     if (!summaryOnly && d.reviewSummary) data = { ...data, reviewSummary: undefined };
-    if (data.type !== d.type || data.industry !== d.industry) {
+    if ((data.type !== d.type || data.industry !== d.industry) && !data.syncSource) {
       if (!confirm('将切换填报模板，未适用的字段会清除。确定切换？')) return;
       if (data.industry !== d.industry) {
         const defaults = fresh(data.type, data.industry, data.period).goods[0];
@@ -164,6 +195,14 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
         data.type !== d.type && data.type === types[1]
           ? summaryOf(data)
           : project({ ...fresh(data.type, data.industry, data.period), ...data });
+    }
+    if (!summaryOnly && d.period !== data.period && data.defaults?.length && !data.syncSource) {
+      const defaults = data.defaults.map((r: any) => {
+        const old = matchDefault(config, r.cn, r.country, d.period),
+          ref = matchDefault(config, r.cn, r.country, data.period);
+        return { ...r, value: ref?.value ?? (old && String(r.value) === String(old.value) ? '' : r.value) };
+      });
+      data = { ...data, defaults };
     }
     setItem({ ...item, data });
     changed(true);
@@ -188,7 +227,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
       }
     }
     void run(async () => {
-      const next = await act(item, action, { data: d, filename: name.trim() || titleOf(d) });
+      const next = await act(item, action, { data: d, filename: name.trim() });
       if (action === '生成') download([next.versions[next.versions.length - 1]]);
       if (action === '提交') {
         setItem(null);
@@ -338,6 +377,24 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
           )}
           {item.reason && <p className="fr-error">上次驳回意见 · {item.reason}</p>}
           {d.demo && <p>演示数据仅供试填，请勿用于申报。</p>}
+          <details className="fr-terms">
+            <summary>填报术语和依据</summary>
+            <dl>
+              <dt>直接排放</dt>
+              <dd>来自产品生产过程的排放，包含生产过程中消耗的热量或冷量在制取时的排放。</dd>
+              <dt>间接排放</dt>
+              <dd>生产产品消耗的电力在发电时产生的排放。</dd>
+              <dt>实际排放与默认值</dt>
+              <dd>
+                实际排放根据生产及相关用电的一手数据核算。默认值采用二手数据计算或推导，用来表示产品的嵌入排放。
+              </dd>
+              <dt>特定嵌入排放</dt>
+              <dd>单位产品对应的嵌入排放。填报时区分设施排放总量与单位产品排放，核对前体的归属范围。</dd>
+            </dl>
+            <a href="https://eur-lex.europa.eu/eli/reg/2023/956/2025-10-20/eng" target="_blank" rel="noreferrer">
+              查阅条例第 3 条及附件 IV ↗
+            </a>
+          </details>
           <nav className="fr-steps">
             {[...steps, { title: '校验与导出' }].map((s: any, i: number) => {
               const count = errors.filter((x) => x.s === i).length;
@@ -359,6 +416,20 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
               );
             })}
           </nav>
+          {d.syncSource && (
+            <div className="fr-banner">
+              已同步完整报告，按同步时的数据核对共用字段。可在第一步重新同步。
+              <button
+                className="fr-link"
+                onClick={() => {
+                  if (confirm('保留当前填写内容并解除完整报告的一致性核对？'))
+                    edit({ ...d, syncSource: undefined });
+                }}
+              >
+                改为独立填报
+              </button>
+            </div>
+          )}
           {index === 0 && (
             <div className="fr-row fr-import">
               <strong>复用资料</strong>
@@ -386,7 +457,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                   aria-label="同步完整报告"
                   onChange={(e) => {
                     const r = rows.find((r) => r.id === e.target.value);
-                    if (r && confirm('用完整报告覆盖当前共用字段？')) edit(summaryOf(r.data));
+                    if (r && confirm('用完整报告覆盖当前共用字段？')) edit(linkedSummary(r.data, d));
                   }}
                 >
                   <option value="">从完整报告同步</option>
@@ -425,6 +496,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
               <FilingReview
                 data={d}
                 versions={item.versions}
+                onReview={() => recordEvent('发起智能复核', item.id)}
                 issues={issues}
                 go={go}
                 apply={(text: string) => edit({ ...d, reviewSummary: text }, true)}
@@ -445,9 +517,18 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                     ))}
                 </section>
               ))}
+              <OfficialTemplates />
               <label className="fr-field">
                 导出文件名
-                <input value={name} placeholder={titleOf(d)} onChange={(e) => rename(e.target.value)} />
+                <input
+                  value={name}
+                  placeholder={titleOf(d)}
+                  onChange={(e) => {
+                    rename(e.target.value);
+                    changed(true);
+                    tell('');
+                  }}
+                />
               </label>
               <p>
                 模板 {user.tag || template} · 按附件 IV
@@ -557,6 +638,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
             </button>
           )}
         </p>
+        <OfficialTemplates />
         {help && (
           <div className="fr-banner">
             先关联设施，再按工艺填报产品和排放源。可在同一浏览器导入 ERP 导出的 JSON，参考示例字段，真实数据请去掉
@@ -697,8 +779,8 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                       {write &&
                         ['暂存', '待提交', '已驳回'].includes(r.status) &&
                         tool('编辑', () => open(r.data, r))}
-                      {write && tool('复制', () => open({ ...r.data, period: '' }))}
-                      {write && r.data.type === types[0] && tool('转简明', () => open(summaryOf(r.data)))}
+                      {write && tool('复制', () => open({ ...r.data, syncSource: undefined, period: '' }))}
+                      {write && r.data.type === types[0] && tool('转简明', () => open(linkedSummary(r.data)))}
                       {tool('查看报告', () =>
                         run(async () => {
                           if (session()) await recordEvent('查看报告', r.id);
@@ -789,7 +871,8 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
             {write &&
               opened.versions.map((v: any, i: number) => (
                 <p className="fr-row" key={i}>
-                  V{i + 1} · {stamp(v.time)} · {v.data.author} · {v.template}
+                  V{i + 1} · {stamp(v.time)} · 填报人 {v.data.author} · 操作人 {v.name} · {v.template} ·{' '}
+                  {v.filename}
                   {v.data.reviewSummary && (
                     <small>
                       核算摘要　{facts(v.data)}
