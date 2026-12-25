@@ -1,5 +1,6 @@
 """Read the supplied V3/V5 workbooks; preserve source cells and merged A columns."""
 import sys,json,re,hashlib
+from decimal import Decimal
 from pathlib import Path
 import openpyxl
 
@@ -13,12 +14,26 @@ def number(v):
  m=re.match(r'^\s*([0-9]+(?:\.[0-9]+)?)',str(v))
  if not m:raise ValueError(f'Invalid numeric value {v}')
  return float(m[1])
-records=[]
+def base_default(raw,annual,source_row):
+ # V3 stores some F values as thousandths (e.g. 4148 for 4.148).
+ # Check all three published columns, allowing for rounding or truncation.
+ value=number(raw)
+ rates=(Decimal('1.1'),Decimal('1.2'),Decimal('1.3'))
+ candidates=(value,value/1000) if value>=1000 else (value,)
+ for candidate in candidates:
+  if len(annual)==3 and all(abs(Decimal(str(candidate))*rate-Decimal(str(price)))<Decimal('0.001') for rate,price in zip(rates,annual)):
+   return candidate
+ raise ValueError(f'F{source_row} does not match the annual defaults in G:I')
+records=[];bases={}
 for row in books[0].worksheets[0].iter_rows(min_row=4):
  values=[c.value for c in row]
  if values[0] is None:continue
  code=cn(values[0]);assert re.fullmatch(r'76\d{6}',code)
- records.append(dict(cn=code,name=values[1],en=values[2],values=[number(v) for v in values[6:9]],sourceRow=row[0].row,sourceDirect=values[3]))
+ annual=[number(v) for v in values[6:9]]
+ base=base_default(values[5],annual,row[0].row)
+ if code in bases and bases[code]!=base:raise ValueError(f'Conflicting base defaults for {code}')
+ bases[code]=base
+ records.append(dict(cn=code,name=values[1],en=values[2],values=annual,sourceRow=row[0].row,sourceDirect=values[3]))
 benchmarks=[];sheet=books[1].worksheets[0]
 for row in sheet.iter_rows(min_row=4):
  v=[c.value for c in row]
@@ -40,7 +55,7 @@ config['defaults']=[r for r in config['defaults'] if not(r['country']=='China' a
 for code in sorted(codes):
  row=next(r for r in records if r['cn']==code)
  for year in range(2026,2031):
-  config['defaults'].append(dict(cn=code,country='China',year=year,value=row['values'][min(year-2026,2)],route='K',source=f"{names[0]} / {sources[0]['sheet']}!{'GHI'[min(year-2026,2)]}{row['sourceRow']}",version=library['version'],effective=f'{year}-01-01'))
+  config['defaults'].append(dict(cn=code,country='China',year=year,value=row['values'][min(year-2026,2)],base=bases[code],route='K',source=f"{names[0]} / {sources[0]['sheet']}!{'GHI'[min(year-2026,2)]}{row['sourceRow']}",version=library['version'],effective=f'{year}-01-01'))
 config['benchmarks']=[]
 for row in benchmarks:
  for year in range(2026,2031):

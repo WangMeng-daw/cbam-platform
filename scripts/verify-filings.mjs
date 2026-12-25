@@ -24,12 +24,18 @@ const a = example(),
   b = summaryOf(a);
 assert.equal(layout(a).length, 6);
 assert.equal(issue(a).length, 0);
+assert.equal(issue({ ...a, total: 0 }).length, 0);
+assert(
+  inspect({ ...a, sources: [{ ...a.sources[0], allocated: 0 }] }, config).some(
+    (x) => x.warn && x.id === 'sources-0-allocated',
+  ),
+);
 assert.equal(issue(b).length, 0);
 assert(issue(fresh()).length > 10);
 assert(issue(fresh(types[1])).length > 5);
 const variant = (key, patch) => ({ ...a, [key]: [{ ...a[key][0], ...patch }] });
 for (const bad of [
-  { ...a, total: 0 },
+  { ...a, total: -1 },
   { ...a, locode: 'CN' },
   { ...a, lat: 91 },
   { ...a, lon: -181 },
@@ -53,7 +59,7 @@ for (const bad of [
   variant('goods', { cn: '7601' }),
   variant('goods', { annex: '否' }),
   variant('goods', { quality: '默认值' }),
-  variant('sources', { allocated: 0 }),
+  variant('sources', { allocated: -1 }),
   variant('sources', { factor: 55 }),
   variant('sources', { activity: -1 }),
   { ...b, total: 3 },

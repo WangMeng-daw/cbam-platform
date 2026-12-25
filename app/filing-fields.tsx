@@ -1,5 +1,10 @@
+import { SourceTools } from './filing-sources';
+import { DefaultNote, FillLinks, ProductSchedule, QuantityHelp } from './filing-links';
 import { useId } from 'react';
 import {
+  switches,
+  selected,
+  isTonne,
   matchDefault,
   project,
   rankShares,
@@ -45,7 +50,7 @@ const textExamples: Record<string, string> = {
   components: '按工艺分列各组分及对应排放量',
   gaps: '计量中断期间按同期平均用量估算',
   heatSite: '热力供应厂及设施代码',
-  gasSite: '设施名称及废煤气进出口方向',
+  gasSite: '设施名称及识别码',
   recipient: '接收设施及识别码',
   recipientContact: '接收方电话或邮箱',
   powerSite: '电厂全称及设施编号',
@@ -59,7 +64,7 @@ const textExamples: Record<string, string> = {
 };
 function Entry({ field: f, row, id, error, change, d, config }: any) {
   const list = useId(),
-    v = row[f.key] ?? '',
+    v = selected(row, f.key) ?? '',
     kind = f.kind;
   const value = (x: any) => change(f.key, x);
   const sample =
@@ -126,7 +131,7 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         </div>
       ) : Array.isArray(kind) ? (
         <select {...attrs}>
-          <option value="">请选择</option>
+          {!Object.values(switches).includes(f.key) && <option value="">请选择</option>}
           {kind.map((x) => (
             <option key={x} value={x}>
               {f.key === 'imported' ? (x === '是' ? '适用' : '不适用') : x}
@@ -184,7 +189,10 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
       fields = { ...row, [key]: value };
     if (key === 'cn') {
       const p = config.products.find((a: any) => a.cn === value);
-      if (p) fields.name = p.name;
+      const previous = config.products.find((a: { cn: string }) => a.cn === row.cn);
+      if (!row.name || row.name === previous?.name) fields.name = p?.name || '';
+      if (b.key === 'routeOutput')
+        fields.unit = d.goods.find((g: { cn?: string }) => g.cn === value)?.unit || fields.unit;
     }
     if (key === 'country' && value === value.toUpperCase()) {
       const country = countries.records.find((r) => r.code === value.toUpperCase());
@@ -197,17 +205,48 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
       else if (old && +row.value === +old.value) fields.value = '';
     }
     if (!b.key) {
+      const group = Object.entries(switches).find(([, flag]) => flag === key)?.[0];
+      if (group && ['有', '适用'].includes(value) && !d[group]?.length) fields[group] = [initial(group)];
       set(
-        ['否', '不适用'].includes(value) && Array.isArray(b.fields(row).find((f: any) => f.key === key)?.kind)
+        key === 'gasKinds' ||
+          (['否', '无', '不适用'].includes(value) &&
+            Array.isArray(b.fields(row).find((f: any) => f.key === key)?.kind))
           ? project(fields)
           : fields,
       );
       return;
     }
+    if (b.key === 'routeOutput') {
+      if (key === 'process')
+        fields.route = d.processes.find((x: { process?: string }) => x.process === value)?.route || '';
+      if (isTonne(fields.unit) || !fields.unit) {
+        delete fields.altAmount;
+        delete fields.altUnit;
+      }
+    }
     const next: any = { [b.key]: d[b.key].map((r: any, j: number) => (j === i ? fields : r)) };
-    if (b.key === 'processes' && key === 'process' && row.process) {
-      for (const k of ['goods', 'topGoods', 'buy', 'own', 'sources', 'balance', 'electricityByProcess'])
-        if (d[k]) next[k] = d[k].map((r: any) => (r.process === row.process ? { ...r, process: value } : r));
+    if (b.key === 'processes' && key === 'route' && d.routeOutput)
+      next.routeOutput = d.routeOutput.map((x: { process?: string }) =>
+        x.process === row.process ? { ...x, route: value } : x,
+      );
+    if (b.key === 'processes' && key === 'process') {
+      for (const k of [
+        'goods',
+        'topGoods',
+        'buy',
+        'own',
+        'sources',
+        'balance',
+        'electricityByProcess',
+        'usedPrecursors',
+        'routeOutput',
+      ])
+        if (d[k])
+          next[k] = d[k].map((r: any) =>
+            (row.process ? r.process === row.process : !r.process && d.processes.length === 1)
+              ? { ...r, process: value }
+              : r,
+          );
     }
     if (['annex', 'composition', 'method'].includes(key)) set(project({ ...d, ...next }));
     else {
@@ -215,14 +254,18 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
       patch(next);
     }
   }
-  function add(b: any) {
+  function initial(key: string) {
     const first = d.processes?.length === 1 ? d.processes[0].process : '';
     const init: any = {
       goods: { unit: d.goods?.[0]?.unit || 't' },
       sources: { method: '计算法' },
       supply: { name: '公共电网' },
+      routeOutput: { route: first ? d.processes[0].route : '', unit: d.goods?.[0]?.unit || 't' },
     };
-    patch({ [b.key]: [...(d[b.key] || []), { process: first, ...init[b.key] }] });
+    return { process: first, ...init[key] };
+  }
+  function add(b: { key: string }) {
+    patch({ [b.key]: [...(d[b.key] || []), initial(b.key)] });
   }
   return (
     <>
@@ -272,7 +315,10 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                     const total = Number(sum(d.goods, 'amount'));
                     if (!total) return;
                     patch({
-                      topGoods: rankShares(d.goods),
+                      topGoods: rankShares(d.goods).map((g: { process?: string }) => ({
+                        ...g,
+                        process: g.process || (d.processes.length === 1 ? d.processes[0].process : ''),
+                      })),
                     });
                   }}
                   disabled={!Number(sum(d.goods, 'amount'))}
@@ -280,11 +326,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                   按产品产量生成
                 </button>
               )}
-              {b.key === 'sources' && (
-                <button className="fr-link" onClick={() => patch({ total: rounded(sum(d.sources, 'emissions')) })}>
-                  汇总至设施直接排放
-                </button>
-              )}
+              <FillLinks d={d} group={b.key} patch={patch} config={config} />
               {b.fields({})[0]?.key === 'formula' && (
                 <button className="fr-link" onClick={() => patch({ formula: '【自动】' + logic(d) })}>
                   从排放源生成说明
@@ -292,6 +334,8 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
               )}
             </div>
             {b.help && <p>{b.help}</p>}
+            <QuantityHelp field={b.fields({})[0]?.key} d={d} patch={patch} />
+            {b.key === 'sources' && <SourceTools d={d} set={set} />}
             {!list.length && (
               <small className={b.min && checked ? 'fr-error' : ''}>
                 {b.min ? '至少添加一行' : '无 · 涉及时添加明细'}
@@ -347,16 +391,27 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                     );
                   })}
                 </div>
+                {b.key === 'defaults' && (
+                  <DefaultNote
+                    d={d}
+                    row={row}
+                    config={config}
+                    change={(key: string, v: number) => change(b, i, key, v)}
+                  />
+                )}
               </div>
             ))}
-            {b.key && ['sources', 'goods', 'buy'].includes(b.key) && (
-              <p>
-                当前合计{' '}
-                {b.key === 'sources'
-                  ? rounded(sum(list, 'emissions')) + ' tCO₂e'
-                  : sum(list, 'amount') + ' ' + (b.key === 'buy' ? 't' : list[0]?.unit || '')}
-              </p>
-            )}
+            {b.key === 'goods' && d.type === '完整报告' && <ProductSchedule d={d} />}
+            {b.key &&
+              ['sources', 'goods', 'buy', 'routeOutput'].includes(b.key) &&
+              !(b.key === 'goods' && d.type === '完整报告') && (
+                <p>
+                  当前合计{' '}
+                  {b.key === 'sources'
+                    ? rounded(sum(list, 'emissions')) + ' tCO₂e'
+                    : sum(list, 'amount') + ' ' + (b.key === 'buy' ? 't' : list[0]?.unit || '')}
+                </p>
+              )}
           </section>
         );
       })}

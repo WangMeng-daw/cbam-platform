@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { facts } from '../lib/filing-review.mjs';
-import { coefficient, layout, project, rounded, titleOf } from '../lib/filing.mjs';
+import { coefficient, layout, productList, project, rounded, titleOf } from '../lib/filing.mjs';
+import { processTotals } from '../lib/filing-sources.mjs';
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const esc = (s) =>
   String(s)
@@ -8,12 +9,18 @@ const esc = (s) =>
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
-const p = (text, size = 20, bold = false, color = '233E36', level = -1) =>
+const bodyStyle =
+  xml +
+  '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+  '<w:style w:type="paragraph" w:styleId="ReportBody"><w:name w:val="报告正文"/>' +
+  '<w:pPr><w:ind w:firstLine="400" w:firstLineChars="200"/></w:pPr></w:style></w:styles>';
+const p = (text, size = 20, bold = false, color = '233E36', level = -1, style = '') =>
   '<w:p><w:pPr>' +
-  (level >= 0 ? '<w:keepNext/>' : '') +
-  '<w:spacing w:before="' +
-  (level >= 0 ? 170 : 40) +
-  '" w:after="80"/>' +
+  (style === 'body' ? '<w:pStyle w:val="ReportBody"/>' : '') +
+  (level >= 0 || style === 'header' ? '<w:keepNext/>' : '') +
+  (style === 'cell' || style === 'header'
+    ? '<w:spacing w:before="40" w:after="45"/>'
+    : '<w:spacing w:before="' + (level >= 0 ? 170 : 40) + '" w:after="80"/>') +
   (level >= 0 ? '<w:outlineLvl w:val="' + level + '"/>' : '') +
   '</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="宋体"/>' +
   (bold ? '<w:b/>' : '') +
@@ -27,13 +34,18 @@ const p = (text, size = 20, bold = false, color = '233E36', level = -1) =>
     .map((line) => '<w:t xml:space="preserve">' + line + '</w:t>')
     .join('<w:br/>') +
   '</w:r></w:p>';
+const prose = (text) =>
+  text
+    .split(/\r\n?|\n/)
+    .map((line) => p(line, 20, false, '233E36', -1, 'body'))
+    .join('');
 const cell = (s, k) =>
   '<w:tc><w:tcPr><w:tcW w:w="' +
   (k ? 3450 : 6000) +
   '" w:type="dxa"/>' +
   (k ? '<w:shd w:fill="EBF2E8"/>' : '') +
   '</w:tcPr>' +
-  p(s, 20, k) +
+  p(s, 20, k, '233E36', -1, 'cell') +
   '</w:tc>';
 const table = (rows) =>
   '<w:tbl><w:tblPr><w:tblW w:w="9450" w:type="dxa"/><w:tblBorders>' +
@@ -41,7 +53,12 @@ const table = (rows) =>
     .map((x) => '<w:' + x + ' w:val="single" w:sz="5" w:color="CBD9D0"/>')
     .join('') +
   '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3450"/><w:gridCol w:w="6000"/></w:tblGrid>' +
-  rows.map(([label, value]) => '<w:tr>' + cell(label, true) + cell(value, false) + '</w:tr>').join('') +
+  rows
+    .map(
+      ([label, value]) =>
+        '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + cell(label, true) + cell(value, false) + '</w:tr>',
+    )
+    .join('') +
   '</w:tbl>';
 // Use a repeating heading row for the tabular schedules. Variable, long records
 // (products and source calculations) retain the two-column form to avoid clipping.
@@ -60,7 +77,7 @@ function schedule(columns, rows) {
           '" w:type="dxa"/>' +
           (header ? '<w:shd w:fill="EBF2E8"/>' : '') +
           '</w:tcPr>' +
-          p(value, 19, header) +
+          p(value, 19, header, '233E36', -1, header ? 'header' : 'cell') +
           '</w:tc>',
       )
       .join('') +
@@ -71,11 +88,43 @@ function schedule(columns, rows) {
     column.repeat(columns.length) +
     '</w:tblGrid>' +
     draw(
-      columns.map((c) => c.label),
+      columns.map((c) => c.label ?? c),
       true,
     ) +
     rows.map((r) => draw(r, false)).join('') +
     '</w:tbl>'
+  );
+}
+function processSchedule(d) {
+  const indirect = d.goods.some((g) => g.annex === '否');
+  const totals = processTotals(d);
+  return (
+    p('30 · 分工艺归属排放汇总', 21, true, '285A48', 2) +
+    (totals.length
+      ? schedule(
+          ['生产工艺', '源流数', '归属直接排放（tCO₂e）', ...(indirect ? ['归属间接排放（tCO₂e）'] : [])],
+          totals.map((r) => [r.process || '未指定', r.count, r.direct, ...(indirect ? [r.indirect] : [])]),
+        )
+      : p('无'))
+  );
+}
+function productSchedule(d) {
+  const products = productList(d);
+  return (
+    p('31 · 按工艺路线分列的产品清单', 21, true, '285A48', 2) +
+    (products.length
+      ? schedule(
+          ['生产工艺', '工艺路线', 'CN 编码', '产品名称', '产量', '功能单位'],
+          products.map((r) => [
+            r.process || '未指定',
+            r.route || '未指定',
+            r.cn || '无',
+            r.name || '无',
+            r.amount ?? '无',
+            r.unit || '无',
+          ]),
+        )
+      : p('无'))
   );
 }
 function printField(f, v, row, d, current) {
@@ -87,7 +136,9 @@ function printField(f, v, row, d, current) {
   const unit =
     f.key === 'output'
       ? d.goods?.[0]?.unit || ''
-      : f.hint.replace('功能单位', row.unit || '功能单位').replace('活动单位', row.unit || '活动单位');
+      : f.key === 'altAmount'
+        ? row.altUnit || ''
+        : f.hint.replace('功能单位', row.unit || '功能单位').replace('活动单位', row.unit || '活动单位');
   const n =
     current && f.key === 'factor' && f.label === '核算系数'
       ? coefficient(v)
@@ -125,7 +176,8 @@ export function word(version, annex = -1) {
       false,
       '557957',
     );
-  if (!isAnnex && d.reviewSummary) body += p('核算摘要', 26, true, '226149', 1) + p(facts(d)) + p(d.reviewSummary);
+  if (!isAnnex && d.reviewSummary)
+    body += p('核算摘要', 26, true, '226149', 1) + prose(facts(d)) + prose(d.reviewSummary);
   if (isAnnex)
     body += table([
       ['设施识别码', d.registry],
@@ -148,6 +200,8 @@ export function word(version, annex = -1) {
           'supply',
           'electricFactors',
           'buy',
+          'ownFacility',
+          'usedPrecursors',
           'electricityByProcess',
           'defaults',
           'balance',
@@ -168,10 +222,17 @@ export function word(version, annex = -1) {
         const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key], row, d, current)]);
         if (current && b.fields(row)[0]?.key === 'continuous' && d.continuous === '否')
           fields.push(['适用温室气体及最大排放源', '无']);
-        if (b.key === 'goods' && d.type === '完整报告' && ['氢气', '电力', '其他'].includes(d.industry))
+        if (
+          b.key === 'goods' &&
+          d.type === '完整报告' &&
+          !row.industryValues &&
+          ['氢气', '电力', '其他'].includes(d.industry)
+        )
           fields.push(['行业参数', '不适用']);
         body += table(fields);
       });
+      if (current && d.type === '完整报告' && b.key === 'sources') body += processSchedule(d);
+      if (current && d.type === '完整报告' && b.key === 'goods') body += productSchedule(d);
     }
   }
   const main =
@@ -182,11 +243,16 @@ export function word(version, annex = -1) {
   return zipSync({
     '[Content_Types].xml': strToU8(
       xml +
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
     ),
     '_rels/.rels': strToU8(
       xml +
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    ),
+    'word/styles.xml': strToU8(bodyStyle),
+    'word/_rels/document.xml.rels': strToU8(
+      xml +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
     ),
     'word/document.xml': strToU8(main),
   });

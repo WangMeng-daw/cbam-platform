@@ -104,7 +104,7 @@ for (const data of [d, summaryOf(d)]) {
   assert(!xml(word(two)).includes('核查总量'));
   versions.push(two);
   assert.throws(() =>
-    transition(first, { ...req, rev: 1, data: { ...data, total: 0, reviewSummary: ai.summary } }, user, config),
+    transition(first, { ...req, rev: 1, data: { ...data, total: -1, reviewSummary: ai.summary } }, user, config),
   );
 }
 const files = Object.values(unzipSync(bundle(versions).bytes));

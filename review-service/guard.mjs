@@ -1,4 +1,4 @@
-import { layout, types, routes } from '../lib/filing.mjs';
+import { layout, types, routes, switches, gasTypes } from '../lib/filing.mjs';
 
 export function reserve(history, client, now) {
   const day = Math.floor((now + 8 * 3600000) / 86400000);
@@ -16,6 +16,8 @@ const columns = new Map(),
 for (const type of types)
   for (const industry of Object.keys(routes)) {
     const data = {
+      ...Object.fromEntries(Object.values(switches).map((k) => [k, k.startsWith('hasOwn') ? '适用' : '有'])),
+      gasKinds: gasTypes,
       type,
       industry,
       goods: [{ annex: '否' }],
@@ -38,7 +40,13 @@ for (const type of types)
     for (const step of layout(data))
       for (const b of step.sections) {
         if (b.key) tables.set('add-' + b.key, b.title);
-        for (const f of b.fields({ annex: '否', composition: '适用', realShare: 1, method: '计算法' })) {
+        for (const f of b.fields({
+          unit: 'MWh',
+          annex: '否',
+          composition: '适用',
+          realShare: 1,
+          method: '计算法',
+        })) {
           columns.set((b.key || 'main') + '-' + f.key, f);
         }
       }

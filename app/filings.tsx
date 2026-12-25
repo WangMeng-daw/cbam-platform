@@ -6,6 +6,7 @@ import {
   fresh,
   importFiling,
   layout,
+  logic,
   project,
   inspect,
   example,
@@ -193,7 +194,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
       }
       data =
         data.type !== d.type && data.type === types[1]
-          ? summaryOf(data)
+          ? summaryOf({ ...data, type: types[0] })
           : project({ ...fresh(data.type, data.industry, data.period), ...data });
     }
     if (!summaryOnly && d.period !== data.period && data.defaults?.length && !data.syncSource) {
@@ -203,6 +204,14 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
         return { ...r, value: ref?.value ?? (old && String(r.value) === String(old.value) ? '' : r.value) };
       });
       data = { ...data, defaults };
+    }
+    if (
+      data.type === types[0] &&
+      data.formula === d.formula &&
+      data.formula?.startsWith('【自动】') &&
+      ['sources', 'goods', 'own', 'buy'].some((k) => data[k] !== d[k])
+    ) {
+      data = { ...data, formula: '【自动】' + logic(project(data)) };
     }
     setItem({ ...item, data });
     changed(true);
