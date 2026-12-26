@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { facts } from '../lib/filing-review.mjs';
 import { coefficient, layout, productList, project, rounded, titleOf } from '../lib/filing.mjs';
-import { purchaseRates } from '../lib/filing-metrics.mjs';
+import { actualBatches, assignBatchProcesses, purchaseRates } from '../lib/filing-metrics.mjs';
 import { processTotals } from '../lib/filing-sources.mjs';
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const esc = (s) =>
@@ -40,25 +40,30 @@ const prose = (text) =>
     .split(/\r\n?|\n/)
     .map((line) => p(line, 20, false, '233E36', -1, 'body'))
     .join('');
-const cell = (s, k) =>
+const cell = (s, k, keepNext) =>
   '<w:tc><w:tcPr><w:tcW w:w="' +
   (k ? 3450 : 6000) +
   '" w:type="dxa"/>' +
   (k ? '<w:shd w:fill="EBF2E8"/>' : '') +
   '</w:tcPr>' +
-  p(s, 20, k, '233E36', -1, 'cell') +
+  p(s, 20, k, '233E36', -1, keepNext ? 'header' : 'cell') +
   '</w:tc>';
-const table = (rows) =>
+const table = (rows, keepTogether = false) =>
   '<w:tbl><w:tblPr><w:tblW w:w="9450" w:type="dxa"/><w:tblBorders>' +
   ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
     .map((x) => '<w:' + x + ' w:val="single" w:sz="5" w:color="CBD9D0"/>')
     .join('') +
   '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3450"/><w:gridCol w:w="6000"/></w:tblGrid>' +
   rows
-    .map(
-      ([label, value]) =>
-        '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + cell(label, true) + cell(value, false) + '</w:tr>',
-    )
+    .map(([label, value], i) => {
+      const keepNext = keepTogether && i < rows.length - 1;
+      return (
+        '<w:tr><w:trPr><w:cantSplit/></w:trPr>' +
+        cell(label, true, keepNext) +
+        cell(value, false, keepNext) +
+        '</w:tr>'
+      );
+    })
     .join('') +
   '</w:tbl>';
 // Use a repeating heading row for the tabular schedules. Variable, long records
@@ -109,6 +114,17 @@ function processSchedule(d) {
       : p('无'))
   );
 }
+function batchSchedule(d) {
+  const groups = actualBatches(d).filter((x) => !x.issue);
+  if (!groups.length) return '';
+  return (
+    p('实际值批次加权汇总', 21, true, '285A48', 2) +
+    schedule(
+      ['生产工艺', 'CN 编码及原产国', '批次用量合计（t）', '排放合计（tCO₂e）', '加权实际值（tCO₂e/t）'],
+      groups.map((x) => [x.process, x.cn + '\n' + x.country, x.amount, x.emissions, x.weighted]),
+    )
+  );
+}
 function productSchedule(d) {
   const products = productList(d);
   return (
@@ -155,6 +171,7 @@ export function word(version, annex = -1) {
   const d = project(version.data, false),
     isAnnex = annex >= 0,
     current = version.layoutVersion === 2;
+  if (d.actuals?.some((r) => r.batchAmount)) assignBatchProcesses(d);
   const docTitle = isAnnex
     ? '1.1.1 进口电力申报人专用附录'
     : d.type === '完整报告'
@@ -213,7 +230,9 @@ export function word(version, annex = -1) {
           .fields(list[0])
           .filter(
             (f) =>
-              f.key !== 'rateBasis' || list.some((r) => r.rateBasis) || version.template === '2026.12.26 · IV.1',
+              f.key !== 'rateBasis' ||
+              list.some((r) => r.rateBasis) ||
+              ['2026.12.26 · IV.1', '2026.12.26 · IV.2'].includes(version.template),
           );
         body +=
           p(b.title, 21, true, '285A48', 2) +
@@ -226,7 +245,19 @@ export function word(version, annex = -1) {
       if (!list.length) body += p(b.title, 21, true, '285A48', 2) + p('无');
       list.forEach((row, i) => {
         body += p(b.title + (list.length > 1 ? ' · ' + (i + 1) : ''), 21, true, '285A48', 2);
-        const fields = b.fields(row).map((f) => [f.label, printField(f, row[f.key], row, d, current)]);
+        const fields = b
+          .fields(row)
+          .filter(
+            (f) =>
+              b.key !== 'actuals' ||
+              !['batchAmount', 'process'].includes(f.key) ||
+              (row[f.key] != null && row[f.key] !== ''),
+          )
+          .map((f) => {
+            const field =
+              b.key === 'actuals' && f.key === 'direct' && row.batchAmount ? { ...f, hint: 'tCO₂e/t' } : f;
+            return [field.label, printField(field, row[field.key], row, d, current)];
+          });
         if (current && b.fields(row)[0]?.key === 'continuous' && d.continuous === '否')
           fields.push(['适用温室气体及最大排放源', '无']);
         if (
@@ -236,8 +267,9 @@ export function word(version, annex = -1) {
           ['氢气', '电力', '其他'].includes(d.industry)
         )
           fields.push(['行业参数', '不适用']);
-        body += table(fields);
+        body += table(fields, b.key === 'actuals' && !!row.batchAmount);
       });
+      if (current && b.key === 'actuals' && list.some((r) => r.batchAmount)) body += batchSchedule(d);
       if (current && d.type === '完整报告' && b.key === 'sources') body += processSchedule(d);
       if (current && d.type === '完整报告' && b.key === 'goods') body += productSchedule(d);
     }

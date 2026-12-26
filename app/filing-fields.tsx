@@ -1,6 +1,6 @@
 import { MetricNote } from './filing-metrics';
 import { SourceTools } from './filing-sources';
-import { DefaultNote, FillLinks, ProductSchedule, QuantityHelp } from './filing-links';
+import { ActualSchedule, AddBatch, DefaultNote, FillLinks, ProductSchedule, QuantityHelp } from './filing-links';
 import { useId } from 'react';
 import {
   metricDetails,
@@ -103,6 +103,8 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
             : f.key === 'name' && f.hint === '如公共电网'
               ? [['公共电网', '公共电网']]
               : null;
+  const actual = id.startsWith('actuals-');
+  const linkedBatch = d.syncSource && actual;
   const calculated = id.startsWith('goods-') && ['direct', 'share', 'quality'].includes(f.key);
   const attrs = {
     id,
@@ -116,14 +118,16 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
     <div className={'fr-field ' + (['checks', 'memo'].includes(kind) ? 'fr-wide' : '')}>
       <label htmlFor={id}>
         {f.label}
-        {calculated ? (
+        {calculated || linkedBatch ? (
           <span className="fr-calculated">{d.syncSource ? '同步' : '自动计算'}</span>
         ) : (
           !f.optional && <b> *</b>
         )}
-        {f.optional && '（选填）'}
+        {f.optional && !linkedBatch && (f.key === 'batchAmount' ? '（多批次时填写）' : '（选填）')}
       </label>
-      {calculated ? (
+      {linkedBatch ? (
+        <input {...attrs} readOnly placeholder="从完整报告同步" />
+      ) : calculated ? (
         <input {...attrs} readOnly placeholder={d.syncSource ? '待同步' : '待补齐核算数据'} />
       ) : kind === 'checks' ? (
         <div className="fr-row" id={id} tabIndex={-1}>
@@ -177,23 +181,25 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         </small>
       )}
       <small id={id + '-tip'}>
-        {calculated
-          ? f.key === 'share'
-            ? '% · 保留两位小数'
-            : f.key === 'direct'
-              ? 'tCO₂e / 功能单位 · 保留五位小数'
-              : '依据默认值排放在总量中的占比确定'
-          : typeof f.hint === 'string' && f.hint
-            ? f.hint
-            : Array.isArray(kind)
-              ? '按本报告期实际情况选择'
-              : kind === 'checks'
-                ? '可多选，勾选所有适用项'
-                : kind === 'num'
-                  ? '填写非负数，如 100'
-                  : kind === 'memo'
-                    ? '填写依据或计算过程'
-                    : '按原始记录填写'}
+        {actual && f.key === 'direct'
+          ? 'tCO₂e/t · 本批次实际值'
+          : calculated
+            ? f.key === 'share'
+              ? '% · 保留两位小数'
+              : f.key === 'direct'
+                ? 'tCO₂e / 功能单位 · 保留五位小数'
+                : '依据默认值排放在总量中的占比确定'
+            : typeof f.hint === 'string' && f.hint
+              ? f.hint
+              : Array.isArray(kind)
+                ? '按本报告期实际情况选择'
+                : kind === 'checks'
+                  ? '可多选，勾选所有适用项'
+                  : kind === 'num'
+                    ? '填写非负数，如 100'
+                    : kind === 'memo'
+                      ? '填写依据或计算过程'
+                      : '按原始记录填写'}
         {!calculated && !['num', 'memo'].includes(kind) && !String(f.hint || '').includes(sample) && (
           <>　例：{sample}</>
         )}
@@ -263,6 +269,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
         'goods',
         'topGoods',
         'buy',
+        'actuals',
         'own',
         'sources',
         'balance',
@@ -308,7 +315,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                 <button
                   className="fr-link"
                   id={'add-' + b.key}
-                  disabled={list.length >= b.max}
+                  disabled={list.length >= b.max || (b.key === 'actuals' && !!d.syncSource)}
                   onClick={() => add(b)}
                 >
                   ＋ 添加一行
@@ -374,7 +381,10 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
               <div key={i} className={b.key ? 'fr-line' : ''}>
                 {b.key && (
                   <div className="fr-row">
-                    <strong>明细 {i + 1}</strong>
+                    <strong>
+                      {b.key === 'actuals' ? '批次' : '明细'} {i + 1}
+                    </strong>
+                    {b.key === 'actuals' && !d.syncSource && <AddBatch d={d} index={i} patch={patch} />}
                     {b.key === 'sources' && row.method === '计算法' && (
                       <button
                         className="fr-link"
@@ -391,7 +401,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                         按活动数据计算并归属
                       </button>
                     )}
-                    {list.length > b.min && (
+                    {list.length > b.min && !(b.key === 'actuals' && d.syncSource) && (
                       <button
                         className="fr-link fr-danger"
                         onClick={() => patch({ [b.key]: list.filter((_: any, j: number) => i !== j) })}
@@ -415,7 +425,10 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                         row={row}
                         field={f}
                         error={
-                          checked || f.key === 'rateBasis' || (row[f.key] != null && row[f.key] !== '')
+                          checked ||
+                          f.key === 'rateBasis' ||
+                          f.key === 'batchAmount' ||
+                          (row[f.key] != null && row[f.key] !== '')
                             ? error
                             : null
                         }
@@ -442,6 +455,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                 )}
               </div>
             ))}
+            {b.key === 'actuals' && <ActualSchedule d={d} />}
             {b.key === 'goods' && d.type === '完整报告' && <ProductSchedule d={d} />}
             {b.key &&
               ['sources', 'goods', 'buy', 'routeOutput'].includes(b.key) &&

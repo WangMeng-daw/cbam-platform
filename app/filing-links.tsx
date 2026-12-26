@@ -1,7 +1,21 @@
-import { baseReference, isTonne, matchDefault, outputReady, productList, rounded, sum } from '../lib/filing.mjs';
+import { actualBatches } from '../lib/filing-metrics.mjs';
+import {
+  baseReference,
+  isTonne,
+  matchDefault,
+  outputReady,
+  productList,
+  project,
+  rounded,
+  sum,
+} from '../lib/filing.mjs';
 
 type Row = {
   rateBasis?: string;
+  batchAmount?: string | number;
+  year?: string;
+  basis?: string;
+  period?: string;
   cn?: string;
   name?: string;
   country?: string;
@@ -109,6 +123,62 @@ export function ProductSchedule({ d }: { d: Report }) {
   );
 }
 
+export function ActualSchedule({ d }: { d: Report }) {
+  const groups = actualBatches(project(d, false));
+  if (!groups.length) return null;
+  return (
+    <div className="fr-banner fr-batches" aria-live="polite">
+      <h3>实际值批次加权汇总</h3>
+      {groups.map(({ cn, country, process, rows, amount, emissions, weighted, issue }) => (
+        <div className="fr-line" key={JSON.stringify([process, cn, country])}>
+          <strong>
+            {process || '待选工艺'} · {cn || '待填 CN'} · {country || '待填原产国'} · {rows.length} 批
+          </strong>
+          {issue ? (
+            <p className="fr-error">{issue.message}</p>
+          ) : (
+            <div>
+              加权实际值　{emissions} tCO₂e ÷ {amount} t = <b>{weighted} tCO₂e/t</b>
+            </div>
+          )}
+        </div>
+      ))}
+      <p>每批用量乘以该批实际值后计入产品排放。加权实际值保留五位小数，仅用于展示。默认值批次单独核算。</p>
+    </div>
+  );
+}
+
+export function AddBatch({ d, index, patch }: { d: Report; index: number; patch: Patch }) {
+  const rows = d.actuals || [];
+  const row = rows[index];
+  if (!row?.cn || !row.country) return null;
+  const { cn, name, country, process, period, year, basis } = row;
+  return (
+    <button
+      type="button"
+      className="fr-link"
+      onClick={() => {
+        const next = [...rows];
+        next.splice(index + 1, 0, {
+          cn,
+          name,
+          country,
+          process,
+          period,
+          year,
+          basis,
+          batchAmount: '',
+          direct: '',
+        });
+        patch({ actuals: next });
+        requestAnimationFrame(() => document.getElementById('actuals-' + (index + 1) + '-batchAmount')?.focus());
+      }}
+    >
+      ＋ 添加同类批次
+    </button>
+  );
+}
+
 export function FillLinks({
   d,
   group,
@@ -153,7 +223,11 @@ export function FillLinks({
   if (!available?.length) return null;
   function copy(r: Row) {
     const { cn, name, country, process } = r;
-    const init = product ? { cn, name, process } : { cn, name, country };
+    const init = product
+      ? { cn, name, process }
+      : group === 'actuals'
+        ? { cn, name, country, process, batchAmount: r.amount, year: d.period }
+        : { cn, name, country };
     const ref = group === 'defaults' ? matchDefault(config, cn, country, d.period) : undefined;
     const copied = ref ? { ...init, value: ref.value } : init;
     const i = list.findIndex(
@@ -163,6 +237,7 @@ export function FillLinks({
         !item.country &&
         !String(item.value ?? '') &&
         !String(item.direct ?? '') &&
+        !String(item.batchAmount ?? '') &&
         !String(item.amount ?? ''),
     );
     if (i >= 0) patch({ [group]: list.map((x, j) => (i === j ? { ...x, ...copied } : x)) });
@@ -178,6 +253,7 @@ export function FillLinks({
       {available.map((r, i) => (
         <option key={i} value={i}>
           {r.cn} · {r.name} · {product ? r.process : r.country}
+          {group === 'actuals' && r.process ? ' · ' + r.process : ''}
           {!product && r.amount != null ? ' · ' + r.amount + ' t' : ''}
         </option>
       ))}
