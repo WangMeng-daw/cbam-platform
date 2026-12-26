@@ -238,6 +238,13 @@
   color: #416722;
   font-size: 12px;
 }
+.fr .fr-weight-detail {
+  color: #244c3c;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-variant-numeric: lining-nums tabular-nums;
+}
 .fr .fr-field input[readonly] {
   background-color:#f3f7ef;
   border-color:#cedcc2;

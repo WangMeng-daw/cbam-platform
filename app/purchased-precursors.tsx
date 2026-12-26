@@ -4,12 +4,14 @@ import countries from '../lib/country-codes.json';
 import { countryOptions } from '../lib/country-options.mjs';
 import { productOptions } from '../lib/products.mjs';
 import { precursorDefault } from '../lib/document-engine.mjs';
-import { weightedActual } from '../lib/filing-metrics.mjs';
+import { calculationBatches, sourceWeights, weightedActual } from '../lib/precursor-weighting.mjs';
 
 type Purchase = {
   cn: string;
   country?: string;
   basis: 'actual' | 'default';
+  period?: string | number;
+  sourceFacility?: string;
   quantity: string | number;
   see: string | number;
 };
@@ -35,6 +37,7 @@ const codes = new Map([...names].reverse().map(([code, name]) => [name, code]));
 
 export function PurchasedPrecursors({ rows, onChange, config, country, year, lang }: Props) {
   const t = (zh: string, en: string) => (lang ? en : zh);
+  const weights = sourceWeights(calculationBatches(rows, country, year, 'current'), { year: String(year) });
   const listed = new Set(config.defaults.map((r) => r.country));
   const options = [
     ...origins.map((o) => ({
@@ -46,20 +49,36 @@ export function PurchasedPrecursors({ rows, onChange, config, country, year, lan
   ];
   const defaultOptions = options.filter((o) => listed.has(names.get(o.value) || o.value));
   const groups = new Map<string, Purchase[]>();
+  const taggedCodes = new Set<string>();
   for (const row of rows) {
     if (row.basis !== 'actual' || !row.cn) continue;
+    if (String(row.sourceFacility ?? '').trim()) taggedCodes.add(row.cn);
     const key = row.cn + ' · ' + (row.country || country);
     const group = groups.get(key) || [];
     group.push(row);
     groups.set(key, group);
   }
   function update(index: number, patch: Partial<Purchase>) {
-    onChange(rows.map((row, k) => (k === index ? { ...row, ...patch } : row)));
+    const next = [...rows];
+    const row = { ...next[index], ...patch };
+    if (row.basis === 'default') {
+      delete row.period;
+      delete row.sourceFacility;
+    }
+    next[index] = row;
+    onChange(next);
   }
   function addBatch(index: number) {
-    const { cn, basis, country: origin } = rows[index];
+    const { cn, basis, country: origin, period, sourceFacility } = rows[index];
     const next = [...rows];
-    next.splice(index + 1, 0, { cn, basis, country: origin || country, quantity: '', see: '' });
+    next.splice(index + 1, 0, {
+      cn,
+      basis,
+      country: origin || country,
+      quantity: '',
+      see: '',
+      ...(basis === 'actual' ? { period, sourceFacility } : {}),
+    });
     onChange(next);
   }
   return (
@@ -68,6 +87,8 @@ export function PurchasedPrecursors({ rows, onChange, config, country, year, lan
       {rows.map((row, index) => {
         const origin = row.country || country;
         const matched = row.basis === 'default' && precursorDefault(config, row.cn, origin, year);
+        const period = String(row.period ?? '').trim();
+        const invalidPeriod = !!period && (!/^[12]\d{3}$/.test(period) || Number(period) > year);
         return (
           <div className="repeat-card" key={index}>
             <div className="row-head">
@@ -116,13 +137,52 @@ export function PurchasedPrecursors({ rows, onChange, config, country, year, lan
                 onChange={(quantity: string) => update(index, { quantity })}
               />
               {row.basis === 'actual' && (
-                <Field
-                  label={t('前体实际 SEE', 'Measured precursor SEE')}
-                  required
-                  unit="tCO₂e/t"
-                  value={row.see}
-                  onChange={(see: string) => update(index, { see })}
-                />
+                <>
+                  <Field
+                    label={t('前体实际 SEE', 'Measured precursor SEE')}
+                    required
+                    unit="tCO₂e/t"
+                    value={row.see}
+                    onChange={(see: string) => update(index, { see })}
+                  />
+                  <label className="field">
+                    <span>{t('前体报告期', 'Precursor reporting period')}</span>
+                    <div className={invalidPeriod ? 'input-wrap invalid' : 'input-wrap'}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={row.period ?? ''}
+                        placeholder={String(year)}
+                        aria-invalid={invalidPeriod}
+                        onChange={(e) => update(index, { period: e.target.value })}
+                      />
+                    </div>
+                    {invalidPeriod ? (
+                      <em>
+                        {t('请填写不晚于成品年份的四位年份。', 'Enter a four-digit year up to the product year.')}
+                      </em>
+                    ) : (
+                      <small className="field-hint">
+                        {t(
+                          '按实际生产时间填写，留空按成品年份。',
+                          'Use the production year or leave blank for the product year.',
+                        )}
+                      </small>
+                    )}
+                  </label>
+                  <Field
+                    type="text"
+                    label={t('来源生产设施名称或识别码', 'Source installation name or ID')}
+                    wide
+                    required={taggedCodes.has(row.cn)}
+                    hint={t(
+                      '同一设施请统一写法。标注来源后，同一 CN 编码的实际值批次都需填写。',
+                      'Use a consistent name or ID. If one source is specified, enter it for all actual batches of this CN code.',
+                    )}
+                    value={row.sourceFacility}
+                    onChange={(sourceFacility: string) => update(index, { sourceFacility })}
+                  />
+                </>
               )}
             </div>
             {row.basis === 'default' && row.cn && (
@@ -167,6 +227,22 @@ export function PurchasedPrecursors({ rows, onChange, config, country, year, lan
           </div>
         );
       })}
+      {[...weights.periods, ...weights.multiple].map((line, index) => (
+        <div className="repeat-card" role="status" key={'weight-' + index}>
+          <strong>
+            {line.cn} ·{' '}
+            {'scope' in line ? t('多设施加权', 'Across installations') : t('跨报告期加权', 'Across periods')}
+          </strong>
+          <div>
+            {line.weightEmissions} tCO₂e ÷ {line.weightQty} t = <b>{line.direct} tCO₂e/t</b>
+          </div>
+          <p className="muted">
+            {lang
+              ? 'Preview for this process. The full report pools the applicable batches for this CN code.'
+              : line.details + ' 此处预览本工艺，完整报告按该编码适用批次汇总。'}
+          </p>
+        </div>
+      ))}
       <button
         type="button"
         className="add-row"

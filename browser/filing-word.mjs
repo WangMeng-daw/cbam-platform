@@ -232,7 +232,7 @@ export function word(version, annex = -1) {
             (f) =>
               f.key !== 'rateBasis' ||
               list.some((r) => r.rateBasis) ||
-              ['2026.12.26 · IV.1', '2026.12.26 · IV.2'].includes(version.template),
+              ['2026.12.26 · IV.1', '2026.12.26 · IV.2', '2026.12.26 · IV.3'].includes(version.template),
           );
         body +=
           p(b.title, 21, true, '285A48', 2) +
@@ -249,13 +249,19 @@ export function word(version, annex = -1) {
           .fields(row)
           .filter(
             (f) =>
-              b.key !== 'actuals' ||
-              !['batchAmount', 'process'].includes(f.key) ||
+              !(
+                (['periods', 'multiple'].includes(b.key) && f.optional) ||
+                (b.key === 'actuals' && ['batchAmount', 'process', 'sourceFacility'].includes(f.key))
+              ) ||
               (row[f.key] != null && row[f.key] !== ''),
           )
           .map((f) => {
             const field =
-              b.key === 'actuals' && f.key === 'direct' && row.batchAmount ? { ...f, hint: 'tCO₂e/t' } : f;
+              f.key === 'direct' &&
+              ((b.key === 'actuals' && row.batchAmount) ||
+                (['multiple', 'periods'].includes(b.key) && row.weightQty))
+                ? { ...f, hint: 'tCO₂e/t' }
+                : f;
             return [field.label, printField(field, row[field.key], row, d, current)];
           });
         if (current && b.fields(row)[0]?.key === 'continuous' && d.continuous === '否')
@@ -267,7 +273,12 @@ export function word(version, annex = -1) {
           ['氢气', '电力', '其他'].includes(d.industry)
         )
           fields.push(['行业参数', '不适用']);
-        body += table(fields, b.key === 'actuals' && !!row.batchAmount);
+        body += table(
+          fields,
+          (b.key === 'actuals' && !!row.batchAmount) ||
+            !!row.weightQty ||
+            (version.template === '2026.12.26 · IV.3' && b.key === 'origins'),
+        );
       });
       if (current && b.key === 'actuals' && list.some((r) => r.batchAmount)) body += batchSchedule(d);
       if (current && d.type === '完整报告' && b.key === 'sources') body += processSchedule(d);

@@ -11,6 +11,7 @@ import {
 } from '../lib/filing.mjs';
 
 type Row = {
+  sourceFacility?: string;
   rateBasis?: string;
   batchAmount?: string | number;
   year?: string;
@@ -152,7 +153,7 @@ export function AddBatch({ d, index, patch }: { d: Report; index: number; patch:
   const rows = d.actuals || [];
   const row = rows[index];
   if (!row?.cn || !row.country) return null;
-  const { cn, name, country, process, period, year, basis } = row;
+  const { cn, name, country, process, period, year, basis, sourceFacility } = row;
   return (
     <button
       type="button"
@@ -167,6 +168,7 @@ export function AddBatch({ d, index, patch }: { d: Report; index: number; patch:
           period,
           year,
           basis,
+          sourceFacility,
           batchAmount: '',
           direct: '',
         });
@@ -226,7 +228,16 @@ export function FillLinks({
     const init = product
       ? { cn, name, process }
       : group === 'actuals'
-        ? { cn, name, country, process, batchAmount: r.amount, year: d.period }
+        ? {
+            cn,
+            name,
+            country,
+            process,
+            batchAmount: r.amount,
+            year: d.period,
+            period: d.period,
+            basis: '默认报告期',
+          }
         : { cn, name, country };
     const ref = group === 'defaults' ? matchDefault(config, cn, country, d.period) : undefined;
     const copied = ref ? { ...init, value: ref.value } : init;

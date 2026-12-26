@@ -224,6 +224,16 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
           ? linkedSummary({ ...data, type: types[0] })
           : project({ ...fresh(data.type, data.industry, data.period), ...data });
     }
+    if (!summaryOnly && d.period !== data.period && data.actuals?.length && !data.syncSource) {
+      data = {
+        ...data,
+        actuals: data.actuals.map((r: { basis?: string; year?: string }) => ({
+          ...r,
+          ...(r.basis === '默认报告期' ? { period: data.period } : {}),
+          ...(!r.year || String(r.year) === String(d.period) ? { year: data.period } : {}),
+        })),
+      };
+    }
     if (!summaryOnly && d.period !== data.period && data.defaults?.length && !data.syncSource) {
       const defaults = data.defaults.map((r: any) => {
         const old = matchDefault(config, r.cn, r.country, d.period),

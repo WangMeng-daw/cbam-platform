@@ -47,6 +47,7 @@ const textExamples: Record<string, string> = {
   proof: '供应商证明及燃料台账',
   nonGoods: '包装材料，产量 50 t',
   noOther: '无',
+  sourceFacility: '铝锭一厂或设施识别码',
   detail: '低位热值、排放因子及氧化率来自燃料台账',
   details: '按不同来源的实际投入量加权',
   components: '按工艺分列各组分及对应排放量',
@@ -85,26 +86,46 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
                 : f.key === 'formula'
                   ? '天然气用量 2 TJ × 56.100 tCO₂e/TJ = 112.20000 tCO₂e'
                   : f.key === 'evidence'
-                    ? '已向核查方提供购电协议及输电记录'
+                    ? id.startsWith('multiple-')
+                      ? '分工艺领料台账及批次凭证编号'
+                      : '已向核查方提供购电协议及输电记录'
                     : kind === 'pct'
                       ? '25'
                       : kind === 'num'
                         ? '100'
                         : textExamples[f.key] || examples[kind] || f.label;
   const options =
-    kind === 'cn'
-      ? (config.productOptions || config.products).map((p: any) => [p.cn, p.name])
-      : kind === 'country'
-        ? countryList.map((p: any) => [p.label.split(' · ').slice(1).join(' · '), p.value + ' ' + p.searchText])
-        : kind === 'route'
-          ? routes[d.industry as keyof typeof routes].map((x) => [x, x])
-          : kind === 'process'
-            ? d.processes.filter((p: any) => p.process).map((p: any) => [p.process, p.route])
-            : f.key === 'name' && f.hint === '如公共电网'
-              ? [['公共电网', '公共电网']]
-              : null;
+    f.key === 'sourceFacility'
+      ? Array.from(
+          new Set<string>(
+            [
+              ...(d.actuals || [])
+                .filter((r: { cn?: string }) => r.cn === row.cn)
+                .map((r: { sourceFacility?: string }) => r.sourceFacility),
+              ...(d.origins || [])
+                .filter((r: { cn?: string }) => r.cn === row.cn)
+                .map((r: { registry?: string; facility?: string }) => r.registry || r.facility),
+            ].filter(Boolean),
+          ),
+        ).map((s) => [s, '已有设施'])
+      : kind === 'cn'
+        ? (config.productOptions || config.products).map((p: any) => [p.cn, p.name])
+        : kind === 'country'
+          ? countryList.map((p: any) => [p.label.split(' · ').slice(1).join(' · '), p.value + ' ' + p.searchText])
+          : kind === 'route'
+            ? routes[d.industry as keyof typeof routes].map((x) => [x, x])
+            : kind === 'process'
+              ? d.processes.filter((p: any) => p.process).map((p: any) => [p.process, p.route])
+              : f.key === 'name' && f.hint === '如公共电网'
+                ? [['公共电网', '公共电网']]
+                : null;
   const actual = id.startsWith('actuals-');
-  const linkedBatch = d.syncSource && actual;
+  const weighted = id.startsWith('multiple-') || id.startsWith('periods-');
+  const switchGroup = f.key === 'hasPeriods' ? 'periods' : f.key === 'hasMultiple' ? 'multiple' : '';
+  const autoStatus =
+    switchGroup && !(d[switchGroup] || []).some((x: { weightQty?: string }) => x.weightQty == null);
+  const linkedBatch = d.syncSource && (actual || weighted);
+  const autoWeight = !!autoStatus || (weighted && row.weightQty != null && !['scope', 'evidence'].includes(f.key));
   const calculated = id.startsWith('goods-') && ['direct', 'share', 'quality'].includes(f.key);
   const attrs = {
     id,
@@ -118,14 +139,24 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
     <div className={'fr-field ' + (['checks', 'memo'].includes(kind) ? 'fr-wide' : '')}>
       <label htmlFor={id}>
         {f.label}
-        {calculated || linkedBatch ? (
+        {calculated || linkedBatch || autoWeight ? (
           <span className="fr-calculated">{d.syncSource ? '同步' : '自动计算'}</span>
         ) : (
           !f.optional && <b> *</b>
         )}
-        {f.optional && !linkedBatch && (f.key === 'batchAmount' ? '（多批次时填写）' : '（选填）')}
+        {f.optional &&
+          !linkedBatch &&
+          !autoWeight &&
+          !weighted &&
+          (f.key === 'batchAmount' ? '（多批次时填写）' : '（选填）')}
       </label>
-      {linkedBatch ? (
+      {(autoWeight || linkedBatch) && kind === 'memo' ? (
+        <output id={id} tabIndex={-1} aria-label={f.label} className="fr-weight-detail">
+          {v}
+        </output>
+      ) : autoWeight ? (
+        <input {...attrs} readOnly />
+      ) : linkedBatch ? (
         <input {...attrs} readOnly placeholder="从完整报告同步" />
       ) : calculated ? (
         <input {...attrs} readOnly placeholder={d.syncSource ? '待同步' : '待补齐核算数据'} />
@@ -144,7 +175,7 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         </div>
       ) : Array.isArray(kind) ? (
         <select {...attrs}>
-          {!Object.values(switches).includes(f.key) && (
+          {f.key !== 'scope' && !Object.values(switches).includes(f.key) && (
             <option value="">{f.key === 'rateBasis' ? '自动匹配' : '请选择'}</option>
           )}
           {kind.map((x) => (
@@ -181,28 +212,41 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         </small>
       )}
       <small id={id + '-tip'}>
-        {actual && f.key === 'direct'
-          ? 'tCO₂e/t · 本批次实际值'
-          : calculated
-            ? f.key === 'share'
-              ? '% · 保留两位小数'
-              : f.key === 'direct'
-                ? 'tCO₂e / 功能单位 · 保留五位小数'
-                : '依据默认值排放在总量中的占比确定'
-            : typeof f.hint === 'string' && f.hint
-              ? f.hint
-              : Array.isArray(kind)
-                ? '按本报告期实际情况选择'
-                : kind === 'checks'
-                  ? '可多选，勾选所有适用项'
-                  : kind === 'num'
-                    ? '填写非负数，如 100'
-                    : kind === 'memo'
-                      ? '填写依据或计算过程'
-                      : '按原始记录填写'}
-        {!calculated && !['num', 'memo'].includes(kind) && !String(f.hint || '').includes(sample) && (
-          <>　例：{sample}</>
-        )}
+        {autoStatus
+          ? f.key === 'hasPeriods'
+            ? '按同一来源设施的不同报告期自动判断'
+            : '按同一 CN 编码的不同来源设施自动判断'
+          : autoWeight || (linkedBatch && weighted)
+            ? ['direct', 'indirect'].includes(f.key)
+              ? 'tCO₂e/t · 保留五位小数'
+              : kind === 'num'
+                ? f.hint
+                : '根据实际值批次带入'
+            : actual && f.key === 'direct'
+              ? 'tCO₂e/t · 本批次实际值'
+              : calculated
+                ? f.key === 'share'
+                  ? '% · 保留两位小数'
+                  : f.key === 'direct'
+                    ? 'tCO₂e / 功能单位 · 保留五位小数'
+                    : '依据默认值排放在总量中的占比确定'
+                : typeof f.hint === 'string' && f.hint
+                  ? f.hint
+                  : Array.isArray(kind)
+                    ? '按本报告期实际情况选择'
+                    : kind === 'checks'
+                      ? '可多选，勾选所有适用项'
+                      : kind === 'num'
+                        ? '填写非负数，如 100'
+                        : kind === 'memo'
+                          ? '填写依据或计算过程'
+                          : '按原始记录填写'}
+        {!calculated &&
+          !autoWeight &&
+          !weighted &&
+          !linkedBatch &&
+          !['num', 'memo'].includes(kind) &&
+          !String(f.hint || '').includes(sample) && <>　例：{sample}</>}
       </small>
     </div>
   );
@@ -223,6 +267,15 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
     if (key === 'country' && value === value.toUpperCase()) {
       const country = countries.records.find((r) => r.code === value.toUpperCase());
       if (country) fields.country = country.name;
+    }
+    if (b.key === 'actuals') {
+      if (key === 'period' && /^[12]\d{3}$/.test(value) && value !== String(d.period))
+        fields.basis = '实际生产时间';
+      if (key === 'basis' && value === '默认报告期') fields.period = d.period;
+    }
+    if (b.key === 'multiple' && key === 'scope') {
+      patch({ multiple: d.multiple.map((x: { cn?: string }) => (x.cn === row.cn ? { ...x, scope: value } : x)) });
+      return;
     }
     if (b.key === 'defaults' && ['cn', 'country'].includes(key)) {
       const ref = matchDefault(config, fields.cn, fields.country, d.period);
@@ -294,6 +347,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
     const first = d.processes?.length === 1 ? d.processes[0].process : '';
     const init: any = {
       goods: { unit: d.goods?.[0]?.unit || 't' },
+      actuals: { period: d.period, year: d.period, basis: '默认报告期' },
       sources: { method: '计算法' },
       supply: { name: '公共电网' },
       routeOutput: { route: first ? d.processes[0].route : '', unit: d.goods?.[0]?.unit || 't' },
@@ -307,11 +361,12 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
     <>
       {step.sections.map((b: any) => {
         const list = b.key ? d[b.key] || [] : [d];
+        const weighted = ['periods', 'multiple'].includes(b.key);
         return (
           <section className="fr-section" key={b.title}>
             <div className="fr-row">
               <h3>{b.title}</h3>
-              {b.key && (
+              {b.key && !weighted && (
                 <button
                   className="fr-link"
                   id={'add-' + b.key}
@@ -401,18 +456,26 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                         按活动数据计算并归属
                       </button>
                     )}
-                    {list.length > b.min && !(b.key === 'actuals' && d.syncSource) && (
-                      <button
-                        className="fr-link fr-danger"
-                        onClick={() => patch({ [b.key]: list.filter((_: any, j: number) => i !== j) })}
-                      >
-                        移除
-                      </button>
-                    )}
+                    {list.length > b.min &&
+                      !(b.key === 'actuals' && d.syncSource) &&
+                      !(weighted && (d.syncSource || row.weightQty != null)) && (
+                        <button
+                          className="fr-link fr-danger"
+                          onClick={() => patch({ [b.key]: list.filter((_: any, j: number) => i !== j) })}
+                        >
+                          移除
+                        </button>
+                      )}
                   </div>
                 )}
                 <div className="fr-grid">
                   {b.fields(row).map((f: any) => {
+                    if (
+                      weighted &&
+                      f.optional &&
+                      (row.weightQty == null || (['process', 'evidence'].includes(f.key) && !row.process))
+                    )
+                      return null;
                     const id = pathOf(b, i, f.key),
                       error =
                         issues.find((x: any) => !x.warn && x.id === id) || issues.find((x: any) => x.id === id);
@@ -428,6 +491,7 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                           checked ||
                           f.key === 'rateBasis' ||
                           f.key === 'batchAmount' ||
+                          f.key === 'sourceFacility' ||
                           (row[f.key] != null && row[f.key] !== '')
                             ? error
                             : null

@@ -9,6 +9,7 @@ type Metric = {
   share?: string;
   processTotal?: string;
   upstream?: string;
+  adjustment?: string;
 };
 type Props = {
   metric: Metric;
@@ -48,6 +49,12 @@ export function MetricNote({ metric: m, row, index, change }: Props) {
             <div>
               归属直接排放 {m.processTotal} tCO₂e{m.upstream && ' ＋ 前体嵌入排放 ' + m.upstream + ' tCO₂e'}
             </div>
+          )}
+          {m.adjustment && Number(m.adjustment) !== 0 && (
+            <p>
+              前体排放已按适用批次的加权结果分配，与本工艺逐批合计相差 {m.adjustment}{' '}
+              tCO₂e。该差额已包含在前体嵌入排放中。
+            </p>
           )}
           <div>
             特定直接嵌入排放　{m.total} ÷ {row.amount} ={' '}
