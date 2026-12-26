@@ -3,6 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import config from '../lib/config.json' with { type: 'json' };
 import {
   example,
+  recalculate,
   fresh,
   inspect,
   project,
@@ -229,9 +230,22 @@ const trial = {
 ok(trial);
 assert(inspect(trial, config).some((x) => x.id === 'goods-0-direct' && x.warn && x.message.includes('2.44111')));
 assert(!inspect(full, config).some((x) => x.id === 'goods-0-direct'));
+const refreshed = recalculate(trial);
+assert.deepEqual(
+  [refreshed.goods[0].direct, refreshed.goods[0].share, refreshed.goods[0].quality],
+  ['2.44111', '92.17', '混合'],
+);
+const oldVersion = strFromU8(
+  unzipSync(word({ data: trial, time: '2026-12-25', layoutVersion: 2, number: 1, template: 'IV' }))[
+    'word/document.xml'
+  ],
+);
+assert(oldVersion.includes('2.49000'));
 for (const data of [trial, linkedSummary(trial)]) {
   const rendered = xml(data);
-  for (const value of ['2.49000', '3.00000', '51.00000', '67.26985']) assert(rendered.includes(value), value);
+  assert(!rendered.includes('2.49000'));
+  for (const value of ['2.44111', '92.17 %', '3.00000', '51.00000', '67.26985'])
+    assert(rendered.includes(value), value);
 }
 const summary = linkedSummary(full);
 ok(summary);

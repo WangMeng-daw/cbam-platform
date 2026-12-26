@@ -22,7 +22,7 @@ const p = (text, size = 20, bold = false, color = '233E36', level = -1, style = 
     ? '<w:spacing w:before="40" w:after="45"/>'
     : '<w:spacing w:before="' + (level >= 0 ? 170 : 40) + '" w:after="80"/>') +
   (level >= 0 ? '<w:outlineLvl w:val="' + level + '"/>' : '') +
-  '</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="宋体"/>' +
+  '</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="宋体" w:cs="Arial"/>' +
   (bold ? '<w:b/>' : '') +
   '<w:color w:val="' +
   color +

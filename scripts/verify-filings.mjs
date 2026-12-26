@@ -83,7 +83,8 @@ const loaded = fromCalculation(
   config,
 );
 assert.equal(loaded.total, '5');
-assert.equal(loaded.goods[0].direct, 8);
+assert.equal(loaded.goods[0].direct, '0.05000'); // 5 tCO₂e attributed to 100 t, ignore stale SEE
+assert.equal(loaded.goods[0].share, '0.00');
 assert.equal(loaded.output, '100');
 const e = {
   ...a,

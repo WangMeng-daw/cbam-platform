@@ -233,6 +233,22 @@
 .fr-field > * {
   scroll-margin-top: 145px;
 }
+.fr-calculated {
+  margin-left: 8px;
+  color: #416722;
+  font-size: 12px;
+}
+.fr .fr-field input[readonly] {
+  background-color:#f3f7ef;
+  border-color:#cedcc2;
+  color:#244c3c;
+  font-weight:600;
+}
+.fr-metric > div {
+  margin-top: 7px;
+  line-height: 1.6;
+  font-variant-numeric: lining-nums tabular-nums;
+}
 .fr-field > label {
   font-size: 13px;
   font-weight: 600;

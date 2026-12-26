@@ -15,7 +15,7 @@ import {
   states,
   types,
   titleOf,
-  summaryOf,
+  recalculate,
   linkedSummary,
   matchDefault,
   template,
@@ -160,13 +160,40 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
       data.author = user.name;
       if (!data.operator) data.operator = user.org;
     }
-    setItem(r || { id: uid(), rev: 0, data, status: '暂存' });
-    changed(!r);
+    let updated = false;
+    if (data.syncSource && data.syncId) {
+      const full = rows.find((source) => source.id === data.syncId && source.data.type === types[0]);
+      if (full) {
+        const latest = linkedSummary(full.data, data, full.id);
+        if (JSON.stringify(latest.syncSource) !== JSON.stringify(data.syncSource)) {
+          data = { ...latest, author: data.author || full.data.author };
+          updated = true;
+        }
+      }
+    }
+    const computed = recalculate(data);
+    const corrected =
+      r &&
+      data.goods.some((_: unknown, i: number) => {
+        const next = computed.goods[i];
+        return ['direct', 'share', 'quality'].some(
+          (key) => String(data.goods[i][key] ?? '') !== String(next[key] ?? ''),
+        );
+      });
+    if (corrected) delete computed.reviewSummary;
+    setItem({ ...(r || { id: uid(), rev: 0, status: '暂存' }), data: computed });
+    changed(!r || updated || !!corrected);
     check(previewReview);
     rename(r?.filename || '');
     show('');
     error('');
-    tell('');
+    tell(
+      updated
+        ? '已带入关联完整报告的最新数据，请核对后保存。'
+        : corrected
+          ? '已根据现有明细重新计算两项产品指标。请核对后保存，历史版本保持原样。'
+          : '',
+    );
     go(previewReview ? layout(data).length : 0, previewReview ? 'review-assistant' : '');
   }
   function back() {
@@ -194,7 +221,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
       }
       data =
         data.type !== d.type && data.type === types[1]
-          ? summaryOf({ ...data, type: types[0] })
+          ? linkedSummary({ ...data, type: types[0] })
           : project({ ...fresh(data.type, data.industry, data.period), ...data });
     }
     if (!summaryOnly && d.period !== data.period && data.defaults?.length && !data.syncSource) {
@@ -213,7 +240,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
     ) {
       data = { ...data, formula: '【自动】' + logic(project(data)) };
     }
-    setItem({ ...item, data });
+    setItem({ ...item, data: recalculate(data) });
     changed(true);
     tell(!summaryOnly && d.reviewSummary ? '填报数据有变化，已移除旧摘要，请在校验与导出中重新确认。' : '');
     error('');
@@ -427,12 +454,14 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
           </nav>
           {d.syncSource && (
             <div className="fr-banner">
-              已同步完整报告，按同步时的数据核对共用字段。可在第一步重新同步。
+              {d.syncId
+                ? '已关联完整报告。重新打开本简明报告时，将带入完整报告最近保存的数据。'
+                : '按同步时的完整报告核对共用字段。可在第一步重新选择来源。'}
               <button
                 className="fr-link"
                 onClick={() => {
                   if (confirm('保留当前填写内容并解除完整报告的一致性核对？'))
-                    edit({ ...d, syncSource: undefined });
+                    edit({ ...d, syncSource: undefined, syncId: undefined });
                 }}
               >
                 改为独立填报
@@ -466,7 +495,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                   aria-label="同步完整报告"
                   onChange={(e) => {
                     const r = rows.find((r) => r.id === e.target.value);
-                    if (r && confirm('用完整报告覆盖当前共用字段？')) edit(linkedSummary(r.data, d));
+                    if (r && confirm('用完整报告覆盖当前共用字段？')) edit(linkedSummary(r.data, d, r.id));
                   }}
                 >
                   <option value="">从完整报告同步</option>
@@ -789,7 +818,9 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                         ['暂存', '待提交', '已驳回'].includes(r.status) &&
                         tool('编辑', () => open(r.data, r))}
                       {write && tool('复制', () => open({ ...r.data, syncSource: undefined, period: '' }))}
-                      {write && r.data.type === types[0] && tool('转简明', () => open(linkedSummary(r.data)))}
+                      {write &&
+                        r.data.type === types[0] &&
+                        tool('转简明', () => open(linkedSummary(r.data, null, r.id)))}
                       {tool('查看报告', () =>
                         run(async () => {
                           if (session()) await recordEvent('查看报告', r.id);
@@ -889,7 +920,7 @@ export default function Filings({ profiles, input, result, config, onDirty, go: 
                     </small>
                   )}
                   {tool('下载此版', () => batch([opened], i))}
-                  {write && tool('恢复为新草稿', () => open(v.data))}
+                  {write && tool('恢复为新草稿', () => open({ ...v.data, syncId: undefined }))}
                 </p>
               ))}
             {write && (

@@ -1,7 +1,9 @@
+import { MetricNote } from './filing-metrics';
 import { SourceTools } from './filing-sources';
 import { DefaultNote, FillLinks, ProductSchedule, QuantityHelp } from './filing-links';
 import { useId } from 'react';
 import {
+  metricDetails,
   switches,
   selected,
   isTonne,
@@ -101,6 +103,7 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
             : f.key === 'name' && f.hint === '如公共电网'
               ? [['公共电网', '公共电网']]
               : null;
+  const calculated = id.startsWith('goods-') && ['direct', 'share', 'quality'].includes(f.key);
   const attrs = {
     id,
     'aria-label': f.label,
@@ -113,10 +116,16 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
     <div className={'fr-field ' + (['checks', 'memo'].includes(kind) ? 'fr-wide' : '')}>
       <label htmlFor={id}>
         {f.label}
-        {!f.optional && <b> *</b>}
+        {calculated ? (
+          <span className="fr-calculated">{d.syncSource ? '同步' : '自动计算'}</span>
+        ) : (
+          !f.optional && <b> *</b>
+        )}
         {f.optional && '（选填）'}
       </label>
-      {kind === 'checks' ? (
+      {calculated ? (
+        <input {...attrs} readOnly placeholder={d.syncSource ? '待同步' : '待补齐核算数据'} />
+      ) : kind === 'checks' ? (
         <div className="fr-row" id={id} tabIndex={-1}>
           {f.hint.map((x: string) => (
             <label key={x}>
@@ -166,23 +175,32 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         </small>
       )}
       <small id={id + '-tip'}>
-        {typeof f.hint === 'string' && f.hint
-          ? f.hint
-          : Array.isArray(kind)
-            ? '按本报告期实际情况选择'
-            : kind === 'checks'
-              ? '可多选，勾选所有适用项'
-              : kind === 'num'
-                ? '填写非负数，如 100'
-                : kind === 'memo'
-                  ? '填写依据或计算过程'
-                  : '按原始记录填写'}
-        {!['num', 'memo'].includes(kind) && !String(f.hint || '').includes(sample) && <>　例：{sample}</>}
+        {calculated
+          ? f.key === 'share'
+            ? '% · 保留两位小数'
+            : f.key === 'direct'
+              ? 'tCO₂e / 功能单位 · 保留五位小数'
+              : '依据默认值排放在总量中的占比确定'
+          : typeof f.hint === 'string' && f.hint
+            ? f.hint
+            : Array.isArray(kind)
+              ? '按本报告期实际情况选择'
+              : kind === 'checks'
+                ? '可多选，勾选所有适用项'
+                : kind === 'num'
+                  ? '填写非负数，如 100'
+                  : kind === 'memo'
+                    ? '填写依据或计算过程'
+                    : '按原始记录填写'}
+        {!calculated && !['num', 'memo'].includes(kind) && !String(f.hint || '').includes(sample) && (
+          <>　例：{sample}</>
+        )}
       </small>
     </div>
   );
 }
 export function FilingFields({ step, d, set, issues, checked, config, profiles }: any) {
+  const metrics = step.sections.some((b: { key?: string }) => b.key === 'goods') ? metricDetails(d) : [];
   const patch = (obj: any) => set({ ...d, ...obj });
   function change(b: any, i: number, key: string, value: any) {
     const row = b.key ? d[b.key][i] : d,
@@ -215,6 +233,15 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
           : fields,
       );
       return;
+    }
+    if (b.key === 'sources' && fields.method === '计算法' && ['activity', 'factor'].includes(key)) {
+      const complete = [fields.activity, fields.factor].every(
+        (v) => /^(?:\d+\.?\d*|\.\d+)$/.test(String(v ?? '').trim()) && String(v).length < 40,
+      );
+      const emission = complete ? productValue(fields) : '';
+      if (row.allocated == null || row.allocated === '' || String(row.allocated) === String(row.emissions))
+        fields.allocated = emission;
+      fields.emissions = emission;
     }
     if (b.key === 'routeOutput') {
       if (key === 'process')
@@ -391,6 +418,14 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                     );
                   })}
                 </div>
+                {b.key === 'goods' && (
+                  <MetricNote
+                    metric={metrics[i]}
+                    row={row}
+                    index={i}
+                    change={(key: string, v: string) => change(b, i, key, v)}
+                  />
+                )}
                 {b.key === 'defaults' && (
                   <DefaultNote
                     d={d}

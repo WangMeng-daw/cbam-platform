@@ -79,10 +79,6 @@
 .ac-switch label {
   min-width: min(270px, 100%);
 }
-.ws-shell:lang(zh) p,
-.fr p {
-  text-indent: 2em;
-}
 .ws-account {
   display: inline-flex;
   align-items: center;
