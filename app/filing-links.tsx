@@ -1,6 +1,7 @@
 import { baseReference, isTonne, matchDefault, outputReady, productList, rounded, sum } from '../lib/filing.mjs';
 
 type Row = {
+  rateBasis?: string;
   cn?: string;
   name?: string;
   country?: string;
@@ -145,7 +146,10 @@ export function FillLinks({
   if (!['defaults', 'actuals', 'goods'].includes(group)) return null;
   const product = group === 'goods';
   const fields = product ? d.topGoods : d.buy;
-  const available = fields?.filter((r) => r.cn && r.name);
+  const available = fields?.filter(
+    (r) =>
+      r.cn && r.name && (product || !r.rateBasis || r.rateBasis === (group === 'defaults' ? '默认值' : '实际值')),
+  );
   if (!available?.length) return null;
   function copy(r: Row) {
     const { cn, name, country, process } = r;
@@ -174,6 +178,7 @@ export function FillLinks({
       {available.map((r, i) => (
         <option key={i} value={i}>
           {r.cn} · {r.name} · {product ? r.process : r.country}
+          {!product && r.amount != null ? ' · ' + r.amount + ' t' : ''}
         </option>
       ))}
     </select>

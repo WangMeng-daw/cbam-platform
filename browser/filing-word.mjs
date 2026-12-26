@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { facts } from '../lib/filing-review.mjs';
 import { coefficient, layout, productList, project, rounded, titleOf } from '../lib/filing.mjs';
+import { purchaseRates } from '../lib/filing-metrics.mjs';
 import { processTotals } from '../lib/filing-sources.mjs';
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const esc = (s) =>
@@ -128,6 +129,7 @@ function productSchedule(d) {
   );
 }
 function printField(f, v, row, d, current) {
+  if (f.key === 'rateBasis' && !v) return purchaseRates(d, row).basis || '未指定';
   if (v == null || v === '') return '无';
   if (current && f.key === 'imported') return v === '是' ? '适用' : '不适用';
   if (Array.isArray(v)) return v.join('、');
@@ -207,7 +209,12 @@ export function word(version, annex = -1) {
           'balance',
         ].includes(b.key)
       ) {
-        const columns = b.fields(list[0]);
+        const columns = b
+          .fields(list[0])
+          .filter(
+            (f) =>
+              f.key !== 'rateBasis' || list.some((r) => r.rateBasis) || version.template === '2026.12.26 · IV.1',
+          );
         body +=
           p(b.title, 21, true, '285A48', 2) +
           schedule(

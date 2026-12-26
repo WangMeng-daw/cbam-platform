@@ -140,7 +140,9 @@ function Entry({ field: f, row, id, error, change, d, config }: any) {
         </div>
       ) : Array.isArray(kind) ? (
         <select {...attrs}>
-          {!Object.values(switches).includes(f.key) && <option value="">请选择</option>}
+          {!Object.values(switches).includes(f.key) && (
+            <option value="">{f.key === 'rateBasis' ? '自动匹配' : '请选择'}</option>
+          )}
           {kind.map((x) => (
             <option key={x} value={x}>
               {f.key === 'imported' ? (x === '是' ? '适用' : '不适用') : x}
@@ -412,7 +414,11 @@ export function FilingFields({ step, d, set, issues, checked, config, profiles }
                         config={config}
                         row={row}
                         field={f}
-                        error={checked || (row[f.key] != null && row[f.key] !== '') ? error : null}
+                        error={
+                          checked || f.key === 'rateBasis' || (row[f.key] != null && row[f.key] !== '')
+                            ? error
+                            : null
+                        }
                         change={(key: string, v: any) => change(b, i, key, v)}
                       />
                     );
